@@ -2,6 +2,16 @@
 #include "globals.h"
 #include "ws_events.h"
 #include "health.h"
+#include "relay.h"
+#include "rgb.h"
+
+static bool apModeActive = false;
+static unsigned long apIdleSince = 0;
+
+// How long a module that already has WiFi credentials sits in the fallback
+// setup AP with nobody connected to it before rebooting to retry the saved
+// network (e.g. the router was still booting after a power cut).
+static const unsigned long AP_FALLBACK_RETRY_MS = 180000;
 
 static String renderConfigPage() {
   String checkedSlave = role == "master" ? "" : "checked";
@@ -26,6 +36,9 @@ static String renderConfigPage() {
     button:hover{background:#1557b0;}
     .radio-group{margin:12px 0;}
     .hint{color:#5f6368;font-size:13px;margin:-2px 0 0;}
+    .test-btn{background:#fbbc05; color:#202124; font-weight:600; margin-top:18px;}
+    .test-btn:hover{background:#f9ab00;}
+    #testStatus{font-size:14px; color:#5f6368; min-height:1.2em;}
   </style>
 </head>
 <body>
@@ -64,8 +77,26 @@ static String renderConfigPage() {
 
   {{adminkey}}
 
+  <button type="button" class="test-btn" onclick="runTest()">Тест: мигнуть 5 раз</button>
+  <div id="testStatus"></div>
+
   <button type="submit" style="margin-top:24px; font-size:18px; padding:14px;">Сохранить и перезагрузить</button>
 </form>
+
+<script>
+const CURRENT_TYPE = "{{currentType}}";
+function runTest() {
+  const st = document.getElementById('testStatus');
+  const chosen = document.querySelector('input[name=type]:checked');
+  const note = chosen && chosen.value !== CURRENT_TYPE
+    ? ' (тест идёт по сохранённому типу — «' + (CURRENT_TYPE === 'rgb' ? 'RGB' : 'реле') + '»; новый тип заработает после сохранения)'
+    : '';
+  st.textContent = 'Мигаю...' + note;
+  fetch('/test')
+    .then(r => { st.textContent = (r.ok ? 'Мигает 5 раз (~5 с)' : 'Ошибка: ' + r.status) + note; })
+    .catch(() => { st.textContent = 'Нет связи с модулем'; });
+}
+</script>
 </body>
 </html>
 )rawliteral";
@@ -79,13 +110,17 @@ static String renderConfigPage() {
   page.replace("{{checkedInvert}}", prefs.getBool("invert", false) ? "checked" : "");
   page.replace("{{ledpin}}", String(prefs.getUChar("ledpin", 0)));
   page.replace("{{keyfield}}", "");
+  page.replace("{{currentType}}", currentType);
   return page;
 }
 
 static void handleConfigForm(AsyncWebServerRequest* r, const String& action) {
   String page = renderConfigPage();
   page.replace("{{action}}", action);
-  bool needsKey = otaKey().length() > 0 && action == "/config";
+  // The fallback setup AP (see netStartApMode) keeps every saved setting,
+  // including the key, so it's required on /save as well as /config — an open
+  // setup AP must not let anyone nearby reconfigure a deployed module.
+  bool needsKey = otaKey().length() > 0;
   page.replace(
     "{{keyhint}}",
     needsKey ? " На этом модуле ключ уже задан — понадобится ввести его ниже, чтобы сохранить изменения." : ""
@@ -148,6 +183,20 @@ void netTick() {
   if (restartAtMs && millis() >= restartAtMs) {
     ESP.restart();
   }
+
+  // Fallback AP on a module that already has credentials: nobody is setting
+  // it up, so reboot and try the saved network again.
+  if (apModeActive && prefs.getString("ssid", "") != "") {
+    if (WiFi.softAPgetStationNum() > 0) {
+      apIdleSince = millis();
+    } else if (millis() - apIdleSince > AP_FALLBACK_RETRY_MS) {
+      ESP.restart();
+    }
+  }
+}
+
+bool netIsApMode() {
+  return apModeActive;
 }
 
 // Available in every mode: lets you rename/re-role/re-key an already
@@ -157,9 +206,19 @@ void netRegisterConfigRoutes() {
     handleConfigForm(r, "/config");
   });
   server.on("/config", HTTP_POST, handleConfigSave);
+
+  // Open like /toggle: it only blinks the output, changes no settings.
+  server.on("/test", HTTP_GET, [](AsyncWebServerRequest* r) {
+    if (moduleType == "rgb") rgbTestStart();
+    else relayTestStart();
+    r->send(200, "text/plain; charset=utf-8", "OK");
+  });
 }
 
 void netStartApMode() {
+  apModeActive = true;
+  apIdleSince = millis();
+  WiFi.disconnect(true);
   WiFi.mode(WIFI_AP);
   WiFi.softAPConfig(apIP, apIP, apSubnet);
   WiFi.softAP(apSSID);

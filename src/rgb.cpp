@@ -24,6 +24,15 @@ static uint32_t lastStep = 0;
 static uint16_t step = 0;
 static uint8_t hue = 0;
 
+// The strip only needs one blank frame when it goes dark; pushing 570 LEDs of
+// black on every loop() iteration just burns CPU time the web server needs.
+static bool stripBlank = false;
+
+static const uint8_t TEST_TOGGLES = 10;  // 5 x (on + off)
+static const unsigned long TEST_STEP_MS = 500;
+static uint8_t testTogglesLeft = 0;
+static unsigned long testLastStep = 0;
+
 static CRGB colorFromHex(uint32_t c) {
   return CRGB((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
 }
@@ -54,6 +63,7 @@ void rgbInit() {
   addLedsOnPin(prefs.getUChar("ledpin", RGB_LED_PIN_DEFAULT));
   fill_solid(leds, RGB_NUM_LEDS, CRGB::Black);
   FastLED.show();
+  stripBlank = true;
 }
 
 void rgbLoadConfig() {
@@ -120,12 +130,45 @@ void rgbRegisterRoutes() {
   });
 }
 
-void rgbLoop() {
-  if (!rgbPower || rgbMode == RGB_MODE_OFF) {
-    fill_solid(leds, RGB_NUM_LEDS, CRGB::Black);
-    FastLED.show();
+void rgbTestStart() {
+  testTogglesLeft = TEST_TOGGLES;
+  testLastStep = millis() - TEST_STEP_MS;  // first step on the next loop()
+}
+
+static void rgbTestLoop() {
+  if (millis() - testLastStep < TEST_STEP_MS) return;
+  testLastStep = millis();
+
+  testTogglesLeft--;
+  if (testTogglesLeft == 0) {
+    // Force the normal animation to redraw right away (or blank once, if off).
+    stripBlank = false;
+    lastStep = 0;
     return;
   }
+
+  // Odd steps on, even steps off, independent of rgbPower/rgbMode.
+  CRGB c = rgbColorHex ? colorFromHex(rgbColorHex) : CRGB::White;
+  FastLED.setBrightness(rgbBrightness);
+  fill_solid(leds, RGB_NUM_LEDS, (testTogglesLeft % 2) ? c : CRGB::Black);
+  FastLED.show();
+}
+
+void rgbLoop() {
+  if (testTogglesLeft > 0) {
+    rgbTestLoop();
+    return;
+  }
+
+  if (!rgbPower || rgbMode == RGB_MODE_OFF) {
+    if (!stripBlank) {
+      fill_solid(leds, RGB_NUM_LEDS, CRGB::Black);
+      FastLED.show();
+      stripBlank = true;
+    }
+    return;
+  }
+  stripBlank = false;
 
   uint16_t effectMs = map(255 - rgbSpeed, 0, 255, 10, 200);
   if (millis() - lastStep < effectMs) return;

@@ -19,3 +19,10 @@ void relaySet(bool on);
 
 // Registers /on, /off, /toggle. Available on every module regardless of role.
 void relayRegisterRoutes();
+
+// Blinks the relay on/off 5 times (non-blocking, driven by relayTestLoop())
+// so the person configuring a module can tell which physical device they're
+// talking to. Doesn't touch relayState or prefs — the saved state is restored
+// when the test ends.
+void relayTestStart();
+void relayTestLoop();

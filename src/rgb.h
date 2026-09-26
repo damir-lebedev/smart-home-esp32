@@ -26,6 +26,11 @@ void rgbSet(bool on);
 // only when this module's moduleType is "rgb".
 void rgbRegisterRoutes();
 
+// Blinks the strip on/off 5 times in the current color and brightness
+// (white if the color is black), then goes back to the normal animation.
+// Rendered by rgbLoop(); doesn't change power/mode or prefs.
+void rgbTestStart();
+
 // Advances whichever animation is currently selected and pushes it to the
 // strip; rate-limited internally by rgbSpeed. Call once per loop() iteration
 // unconditionally — it blanks the strip and returns immediately when off.

@@ -35,22 +35,22 @@ void setup() {
     relayApplyState();
   }
 
-  // No SSID saved yet (factory state, or after the prefs.clear() below) —
-  // become the setup AP and stop here; setup() resumes fresh after the
-  // config form reboots the device with credentials in place.
+  // No SSID saved yet (factory state) — become the setup AP and stop here;
+  // setup() resumes fresh after the config form reboots the device with
+  // credentials in place.
   if (savedSsid == "") {
     netStartApMode();
     return;
   }
 
-  // One failed connection attempt wipes every setting on this device (name,
-  // role, RGB pin, OTA key, ...), not just the WiFi credentials — a genuinely
-  // bad password needs this to escape a boot loop, but it means a device in
-  // a weak-signal spot that times out on a bad day comes back as a blank
-  // module in AP mode, needing a full reconfigure via /config.
+  // Can't reach the saved network: fall back to the setup AP but keep every
+  // setting. Wiping them here used to reset the whole house to factory state
+  // after a power cut, because the modules boot faster than the router. If
+  // nobody joins the AP, netTick() reboots after a few minutes to retry; if
+  // the password really is wrong, fix it on the (prefilled) setup page.
   if (!netConnectSTA(savedSsid, savedPass)) {
-    prefs.clear();
-    ESP.restart();
+    netStartApMode();
+    return;
   }
 
   // Native USB CDC, not a UART bridge: nothing printed here reaches a
@@ -93,9 +93,14 @@ void setup() {
 
 void loop() {
   healthFeedWatchdog();
-  healthWatchWifi();
   netTick();
+  // Relay only animates during /test; otherwise it just reacts to /on, /off, /toggle.
+  if (moduleType == "rgb") rgbLoop();
+  else relayTestLoop();
+
+  // Setup AP: no LAN to announce on, no OTA — the network side isn't set up.
+  if (netIsApMode()) return;
+  healthWatchWifi();
   discoveryLoop();
   otaLoop();
-  if (moduleType == "rgb") rgbLoop();  // relay has nothing to animate; it only reacts to /on, /off, /toggle
 }

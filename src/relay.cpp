@@ -51,3 +51,27 @@ void relayRegisterRoutes() {
     r->send(200, "text/plain; charset=utf-8", relayState ? "ON" : "OFF");
   });
 }
+
+static const uint8_t TEST_TOGGLES = 10;  // 5 x (on + off)
+static const unsigned long TEST_STEP_MS = 500;
+static uint8_t testTogglesLeft = 0;
+static unsigned long testLastStep = 0;
+
+void relayTestStart() {
+  testTogglesLeft = TEST_TOGGLES;
+  testLastStep = millis() - TEST_STEP_MS;  // first step on the next loop()
+}
+
+void relayTestLoop() {
+  if (testTogglesLeft == 0) return;
+  if (millis() - testLastStep < TEST_STEP_MS) return;
+  testLastStep = millis();
+
+  testTogglesLeft--;
+  if (testTogglesLeft == 0) {
+    relayApplyState();
+    return;
+  }
+  // Odd steps on, even steps off, independent of the current relayState.
+  digitalWrite(RELAY_PIN, (testTogglesLeft % 2) ? activeLevel() : idleLevel());
+}
