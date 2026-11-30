@@ -55,82 +55,114 @@ static String renderConfigPage() {
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Настройка SmartModule</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#09090b">
+  <title>Настройка модуля</title>
   <style>
-    body{font-family:system-ui,sans-serif; max-width:640px; margin:20px auto; padding:16px; background:#f9f9f9;}
-    h1{text-align:center; color:#1a73e8;}
-    label{display:block; margin:12px 0 4px; font-weight:500;}
-    input, button{width:100%; padding:12px; margin:6px 0; border-radius:8px; border:1px solid #ccc; box-sizing:border-box; font-size:16px;}
-    input[type=radio]{width:auto; margin-right:8px;}
-    button{background:#1a73e8; color:white; border:none; cursor:pointer;}
-    button:hover{background:#1557b0;}
-    .radio-group{margin:12px 0;}
-    .hint{color:#5f6368;font-size:13px;margin:-2px 0 0;}
-    .test-btn{background:#fbbc05; color:#202124; font-weight:600; margin-top:18px;}
-    .test-btn:hover{background:#f9ab00;}
-    #testStatus{font-size:14px; color:#5f6368; min-height:1.2em;}
-    .note{background:#e8f0fe; border-radius:10px; padding:12px 14px; font-size:14px; line-height:1.45;}
-    .live{background:#fff; border:1px solid #dadce0; border-radius:12px; padding:12px 14px; margin:16px 0;}
-    .live-title{font-weight:600; margin-bottom:4px;}
-    .live-row{display:flex; gap:10px;}
-    .live-row button{margin:6px 0;}
-    #pwrBtn.on{background:#34a853;}
-    #invBtn{background:#fff; color:#1a73e8; border:2px solid #1a73e8;}
-    #invBtn.on{background:#1a73e8; color:#fff;}
-    #invBtn[hidden]{display:none;}
+    :root{--bg:#09090b;--surface:rgba(255,255,255,.05);--surface2:rgba(255,255,255,.09);--line:rgba(255,255,255,.09);--line2:rgba(255,255,255,.16);
+      --text:#f4f4f5;--muted:#8e8e96;--amber:255,176,64;--ease:cubic-bezier(.2,.9,.25,1);color-scheme:dark}
+    @media (prefers-color-scheme: light){:root{--bg:#f3f3f5;--surface:#fff;--surface2:#ececf1;--line:rgba(0,0,0,.07);--line2:rgba(0,0,0,.13);--text:#111114;--muted:#6b6b74;color-scheme:light}}
+    *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+    body{margin:0;background:radial-gradient(900px 500px at 90% -10%,rgba(var(--amber),.12),transparent 60%),var(--bg);background-attachment:fixed;color:var(--text);
+      font:15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+    .wrap{max-width:520px;margin:0 auto;padding:calc(22px + env(safe-area-inset-top)) 18px calc(40px + env(safe-area-inset-bottom))}
+    .logo{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;background:rgb(var(--amber));color:#1b1206;box-shadow:0 0 34px rgba(var(--amber),.45);margin-bottom:16px}
+    .logo svg{width:28px;height:28px}
+    h1{font:700 32px/1.1 -apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable Display","Segoe UI",Roboto,sans-serif;letter-spacing:-.03em;margin:0 0 6px}
+    .lead{color:var(--muted);margin:0 0 22px}
+    .card{background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:16px;margin:0 0 14px}
+    .card h2{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin:0 0 12px}
+    label.f{display:block;font-size:13px;color:var(--muted);margin:12px 2px 6px}
+    input[type=text],input[type=password],input[type=number]{width:100%;padding:13px 14px;border-radius:14px;border:1px solid var(--line2);background:transparent;color:inherit;font:inherit;font-size:16px;outline:none;transition:border-color .2s}
+    input:focus{border-color:rgba(var(--amber),.85)}
+    .seg{display:flex;gap:4px;padding:4px;border-radius:14px;background:var(--surface);border:1px solid var(--line)}
+    .seg label{flex:1;position:relative}
+    .seg input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+    .seg span{display:block;text-align:center;padding:10px 6px;border-radius:10px;font-weight:600;font-size:14px;color:var(--muted);transition:background .25s,color .25s}
+    .seg input:checked+span{background:var(--surface2);color:var(--text);box-shadow:0 1px 0 var(--line2) inset,0 4px 14px rgba(0,0,0,.18)}
+    button{font:inherit;border:0;cursor:pointer;border-radius:14px;padding:13px 16px;font-weight:600;font-size:15px;transition:transform .15s var(--ease),background .25s,color .25s}
+    button:active{transform:scale(.97)}
+    .live-row{display:flex;gap:10px}
+    .live-row button{flex:1}
+    #pwrBtn{background:var(--surface2);color:var(--text);border:1px solid var(--line)}
+    #pwrBtn.on{background:rgb(var(--amber));color:#1b1206;box-shadow:0 0 26px rgba(var(--amber),.45)}
+    #invBtn{background:transparent;color:var(--text);border:1px solid var(--line2)}
+    #invBtn.on{background:var(--text);color:var(--bg)}
+    #invBtn[hidden]{display:none}
+    .test-btn{width:100%;margin-top:10px;background:transparent;color:var(--text);border:1px solid var(--line2)}
+    .hint{color:var(--muted);font-size:13px;margin:8px 2px 0}
+    #testStatus{font-size:13px;color:var(--muted);min-height:1.2em;margin:6px 2px 0}
+    .note{border-radius:18px;padding:14px 16px;font-size:14px;line-height:1.5;margin:0 0 14px;background:linear-gradient(160deg,rgba(90,140,255,.16),var(--surface) 70%);border:1px solid rgba(110,150,255,.3)}
+    .note.bad{background:linear-gradient(160deg,rgba(255,80,80,.18),var(--surface) 70%);border-color:rgba(255,90,90,.35)}
+    details{margin:0 0 14px}
+    summary{cursor:pointer;list-style:none;padding:12px 4px;color:var(--muted);font-weight:600;display:flex;justify-content:space-between}
+    summary::-webkit-details-marker{display:none}
+    summary:after{content:"＋";font-weight:400}
+    details[open] summary:after{content:"−"}
+    .save{width:100%;padding:16px;font-size:17px;background:var(--text);color:var(--bg);margin-top:6px}
   </style>
 </head>
 <body>
+<div class="wrap">
+<div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2V16h5v-.2c.1-.8.5-1.5 1.1-2A6 6 0 0 0 12 3z"/></svg></div>
 <h1>Настройка модуля</h1>
+<p class="lead">Wi-Fi вводится один раз — остальные модули дома получат его сами.</p>
 
 {{sharenote}}
 
 <form id="setupForm" action="{{action}}" method="POST">
-  <label>Wi-Fi SSID</label>
-  <input type="text" name="ssid" value="{{ssid}}" required>
-
-  <label>Пароль Wi-Fi</label>
-  <input type="password" name="pass" placeholder="оставьте пустым, чтобы не менять">
-
-  <label>Имя модуля (комната)</label>
-  <input type="text" name="name" value="{{name}}" maxlength="24" required>
-
-  <div class="radio-group">
-    <label><input type="radio" name="role" value="slave" {{checkedSlave}}> Обычный модуль (slave)</label>
-    <label><input type="radio" name="role" value="master" {{checkedMaster}}> Главный модуль (master)</label>
+  <div class="card">
+    <h2>Сеть</h2>
+    <label class="f">Wi-Fi (2.4 ГГц)</label>
+    <input type="text" name="ssid" value="{{ssid}}" required autocomplete="off" autocapitalize="off">
+    <label class="f">Пароль</label>
+    <input type="password" name="pass" placeholder="оставь пустым, чтобы не менять">
   </div>
 
-  <div class="radio-group">
-    <label><input type="radio" name="type" value="relay" {{checkedRelay}}> Реле (свет/розетка вкл-выкл)</label>
-    <label><input type="radio" name="type" value="rgb" {{checkedRgb}}> RGB-подсветка (лента WS2812)</label>
+  <div class="card">
+    <h2>Модуль</h2>
+    <label class="f">Название (комната)</label>
+    <input type="text" name="name" value="{{name}}" maxlength="24" required>
+    <label class="f">Что подключено</label>
+    <div class="seg">
+      <label><input type="radio" name="type" value="relay" {{checkedRelay}}><span>Свет · реле</span></label>
+      <label><input type="radio" name="type" value="rgb" {{checkedRgb}}><span>RGB-лента</span></label>
+    </div>
   </div>
 
-  <div class="live" id="live">
-    <div class="live-title">Проверка прямо сейчас</div>
+  <div class="card" id="live">
+    <h2>Проверка прямо сейчас</h2>
     <div class="live-row">
       <button type="button" id="pwrBtn" onclick="livePower()">Включить</button>
       <button type="button" id="invBtn" onclick="liveInvert()">Инверсия: выкл</button>
     </div>
     <p class="hint" id="liveHint"></p>
+    <button type="button" class="test-btn" onclick="runTest()">Мигнуть 5 раз</button>
+    <div id="testStatus"></div>
   </div>
   <input type="hidden" name="invert" id="invField" value="{{invertVal}}">
 
-  <label>Пин данных RGB-ленты (GPIO 0–10, только для RGB-модуля)</label>
-  <input type="number" name="ledpin" min="0" max="10" value="{{ledpin}}">
-
-  <label>Ключ OTA (общий для всей сети, необязательно)</label>
-  <input type="text" name="otakey" placeholder="оставьте пустым, чтобы не менять" value="{{keyfield}}">
-  <p class="hint">Один и тот же ключ нужно задать на всех модулях, иначе мастер не сможет их обновить.{{keyhint}}</p>
+  <details>
+    <summary>Дополнительно</summary>
+    <div class="card">
+      <label class="f">Роль</label>
+      <div class="seg">
+        <label><input type="radio" name="role" value="slave" {{checkedSlave}}><span>Обычный</span></label>
+        <label><input type="radio" name="role" value="master" {{checkedMaster}}><span>Мастер (прошивки)</span></label>
+      </div>
+      <label class="f">Пин данных RGB-ленты (GPIO 0–10)</label>
+      <input type="number" name="ledpin" min="0" max="10" value="{{ledpin}}">
+      <label class="f">Ключ OTA — общий для всей сети, необязательно</label>
+      <input type="text" name="otakey" placeholder="оставь пустым, чтобы не менять" value="{{keyfield}}">
+      <p class="hint">Один и тот же ключ на всех модулях, иначе мастер не сможет их обновить.{{keyhint}}</p>
+    </div>
+  </details>
 
   {{adminkey}}
 
-  <button type="button" class="test-btn" onclick="runTest()">Тест: мигнуть 5 раз</button>
-  <div id="testStatus"></div>
-
-  <button type="submit" style="margin-top:24px; font-size:18px; padding:14px;">Сохранить и перезагрузить</button>
+  <button type="submit" class="save">Сохранить и перезагрузить</button>
 </form>
-
+</div>
 <script>
 const CURRENT_TYPE = "{{currentType}}";
 let live = {power: false, invert: {{invertVal}} === 1};
@@ -224,7 +256,7 @@ static void handleConfigForm(AsyncWebServerRequest* r, const String& action) {
   bool fresh = !prefs.isKey("ssid");
   String failNote;
   if (!fresh && lastStaFailReason) {
-    failNote = "<p class=\"note\" style=\"background:#fce8e6\"><b>Не подключился к «" + htmlEscape(prefs.getString("ssid", "")) +
+    failNote = "<p class=\"note bad\"><b>Не подключился к «" + htmlEscape(prefs.getString("ssid", "")) +
                "»:</b> " + staFailText(lastStaFailReason) + " (код " + String(lastStaFailReason) +
                "). Поправь и сохрани — или подожди: через 3 минуты модуль попробует ещё раз сам.</p>";
   }
@@ -249,7 +281,7 @@ static void handleConfigForm(AsyncWebServerRequest* r, const String& action) {
   page.replace(
     "{{adminkey}}",
     needsKey
-      ? "<label>Текущий ключ OTA (для подтверждения)</label><input type=\"text\" name=\"key\" required>"
+      ? "<div class=\"card\"><label class=\"f\">Текущий ключ OTA (для подтверждения)</label><input type=\"text\" name=\"key\" required></div>"
       : ""
   );
   r->send(200, "text/html; charset=utf-8", page);
