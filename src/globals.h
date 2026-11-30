@@ -12,7 +12,7 @@
 // /status on every module, so you can always tell which firmware a device is
 // actually running (and the network-wide OTA rollout uses it to confirm a
 // device has actually rebooted into the new build).
-#define FIRMWARE_VERSION "2026.09.26-1"
+#define FIRMWARE_VERSION "2026.11.30-1"
 
 extern AsyncWebServer server;
 extern AsyncWebSocket ws;
@@ -60,9 +60,28 @@ extern const IPAddress apSubnet;
 // master uses it when it talks to the others.
 String otaKey();
 
-// Checks a request's "key" query param / "X-OTA-Key" header against otaKey().
-// Always true if no key is configured.
+// Checks a request's "key" (query string or form body) / "X-OTA-Key" header
+// against otaKey(). Always true if no key is configured. The dashboard sends
+// it in the form body, not the header: a custom header would turn its
+// cross-module POSTs into CORS-preflighted requests the modules don't answer.
 bool adminKeyOk(AsyncWebServerRequest* r);
+
+// Longest module name kept, in bytes (UTF-8). deviceName reserves more than
+// this at boot, so renaming at runtime never reallocates its buffer while
+// another task (a web request) is reading it.
+static const size_t NAME_MAX_BYTES = 48;
+
+// Cuts a UTF-8 string to at most maxBytes without splitting a character.
+String utf8Truncate(const String& s, size_t maxBytes);
+
+// Escapes &<>"' for embedding user text (module names) into HTML.
+String htmlEscape(const String& s);
+
+// "Модуль 8DC8" from the last two bytes of the STA MAC: the name a module has
+// before anyone renames it. The Wi-Fi sharing list on the dashboard shows the
+// same 4 hex digits, so a new module is recognisable before and after joining.
+String defaultModuleName();
+String macShortId();
 
 // Percent-encodes a URL for safe embedding as a query-string value.
 String urlEncode(const String& s);

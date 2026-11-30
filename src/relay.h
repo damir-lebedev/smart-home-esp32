@@ -17,6 +17,12 @@ void relayApplyState();
 
 void relaySet(bool on);
 
+// Flips which physical level means "on", saves it, and re-drives the pin right
+// away (no reboot): the person setting the module up presses it the moment
+// the screen says ON while the lamp stays dark.
+void relaySetInverted(bool inverted);
+bool relayIsInverted();
+
 // Registers /on, /off, /toggle. Available on every module regardless of role.
 void relayRegisterRoutes();
 

@@ -35,6 +35,16 @@ void relaySet(bool on) {
   broadcastPowerState(WiFi.localIP().toString(), relayState);
 }
 
+void relaySetInverted(bool inverted) {
+  relayInverted = inverted;
+  prefs.putBool("invert", relayInverted);
+  relayApplyState();
+}
+
+bool relayIsInverted() {
+  return relayInverted;
+}
+
 void relayRegisterRoutes() {
   server.on("/on", HTTP_GET, [](AsyncWebServerRequest* r) {
     relaySet(true);

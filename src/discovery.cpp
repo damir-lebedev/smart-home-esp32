@@ -3,6 +3,11 @@
 #include <ArduinoJson.h>
 
 static unsigned long lastAnnounce = 0;
+static volatile bool announceSoon = false;
+
+void discoveryAnnounceSoon() {
+  announceSoon = true;
+}
 
 static String knownMasterIp;
 static String knownMasterName;
@@ -82,7 +87,8 @@ static void pollIncoming() {
 }
 
 void discoveryLoop() {
-  if (millis() - lastAnnounce >= ANNOUNCE_INTERVAL) {
+  if (announceSoon || millis() - lastAnnounce >= ANNOUNCE_INTERVAL) {
+    announceSoon = false;
     lastAnnounce = millis();
     announcePresence();
   }

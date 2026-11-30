@@ -81,7 +81,7 @@ void webUiRegisterCommonRoutes() {
     String safeId = ipStr;
     safeId.replace(".", "_");
 
-    fragment.replace("{{name}}", deviceName);
+    fragment.replace("{{name}}", htmlEscape(deviceName));
     fragment.replace("{{ip}}", ipStr);
     fragment.replace("{{safeid}}", safeId);
 
@@ -168,6 +168,34 @@ void webUiRegisterDashboardRoute() {
   .footer-row{margin:32px 0 0;text-align:center;font-size:13px;display:flex;gap:18px;justify-content:center;flex-wrap:wrap;}
   .footer-row a{color:var(--gray);cursor:pointer;text-decoration:underline;}
   .hidden{display:none;}
+  .module-card{position:relative;}
+  .gear{position:absolute;top:10px;right:10px;width:42px;height:42px;border-radius:50%;border:none;background:#f1f3f4;font-size:21px;line-height:42px;padding:0;cursor:pointer;color:#3c4043;}
+  .gear:hover{background:#e3e5e8;}
+  .btn{padding:9px 16px;border:none;border-radius:8px;background:var(--pri);color:#fff;cursor:pointer;font-size:15px;}
+  .btn.ghost{background:#fff;color:var(--pri);border:1px solid var(--pri);}
+  .btn.warn{background:#fbbc05;color:#202124;}
+  .btn.ok{background:var(--on);}
+  .muted{color:var(--gray);font-size:13px;}
+  .newbox{max-width:900px;margin:0 auto 28px;background:#e8f0fe;border-radius:16px;padding:16px 20px;}
+  .newbox.hidden{display:none;}
+  .newbox h2{margin:0 0 6px;font-size:1.1em;}
+  .nc-top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:6px;}
+  .nc-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0;border-top:1px solid rgba(0,0,0,.08);}
+  .nc-name{flex:1 1 150px;font-weight:600;}
+  .nc-row input{flex:1 1 150px;min-width:0;padding:8px 10px;border:1px solid #ccc;border-radius:8px;font-size:15px;}
+  .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:10;}
+  .modal-bg.hidden{display:none;}
+  .modal{background:#fff;border-radius:16px;padding:20px;width:100%;max-width:420px;max-height:92vh;overflow:auto;box-sizing:border-box;}
+  .modal h2{margin:0 0 2px;font-size:1.25em;padding-right:8px;}
+  .modal label{display:block;margin:16px 0 6px;font-weight:600;}
+  .modal input[type=text],.modal input[type=number]{width:100%;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:16px;box-sizing:border-box;}
+  .modal .row{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;}
+  .modal .row .btn{flex:1;padding:11px 14px;}
+  .modal summary{cursor:pointer;margin-top:16px;font-weight:600;}
+  .seg{display:flex;border:1px solid var(--pri);border-radius:8px;overflow:hidden;}
+  .seg button{flex:1;padding:10px;border:none;background:#fff;color:var(--pri);font-size:15px;cursor:pointer;}
+  .seg button.on{background:var(--pri);color:#fff;}
+  #setMsg{min-height:1.3em;margin-top:12px;font-size:14px;color:var(--gray);}
 </style>
 </head>
 <body>
@@ -178,12 +206,56 @@ void webUiRegisterDashboardRoute() {
   <button class="big-btn all-off" onclick="allCmd('off')">ВЫКЛ ВСЁ</button>
 </div>
 
+<div class="newbox hidden" id="newBox"></div>
+
 <div class="grid" id="grid"></div>
 
 <div class="footer-row">
-  <a href="/config">Настройки модуля</a>
+  <a onclick="shareFor(30)">＋ Добавить новые модули</a>
+  <a href="/config">Настройки этого модуля (Wi-Fi, ключ)</a>
   <a id="masterLink" class="hidden"></a>
   <a id="fwLink" class="hidden" onclick="toggleSettings()">Настройки, прошивка</a>
+</div>
+
+<div class="modal-bg hidden" id="setBg" onclick="if(event.target===this)closeSettings()">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <h2 id="setTitle">Настройки</h2>
+    <div class="muted" id="setSub"></div>
+    <div id="setBody" class="hidden">
+      <label for="setName">Название</label>
+      <input type="text" id="setName" maxlength="24" autocomplete="off">
+      <div id="setRelay">
+        <label>Проверка</label>
+        <div class="row" style="margin-top:0">
+          <button class="btn ghost" id="setPowerBtn" onclick="setPower()">Включить</button>
+          <button class="btn warn" onclick="setBlink()">Мигнуть 5 раз</button>
+        </div>
+        <label>Инверсия реле</label>
+        <div class="seg">
+          <button id="invOff" onclick="setInvert(false)">Обычное</button>
+          <button id="invOn" onclick="setInvert(true)">Инвертировано</button>
+        </div>
+        <div class="muted" style="margin-top:6px">На экране «Включено», а свет не горит? Переключи — срабатывает сразу, без перезагрузки.</div>
+      </div>
+      <div id="setRgb">
+        <div class="row"><button class="btn warn" onclick="setBlink()">Мигнуть 5 раз</button></div>
+      </div>
+      <details id="setTypeBox">
+        <summary>Тип модуля</summary>
+        <div class="seg" style="margin-top:10px">
+          <button id="typeRelay" onclick="pickType('relay')">Реле</button>
+          <button id="typeRgb" onclick="pickType('rgb')">RGB-лента</button>
+        </div>
+        <div id="pinRow"><label for="setPin">GPIO ленты (0–10)</label><input type="number" id="setPin" min="0" max="10"></div>
+        <div class="muted" style="margin-top:6px">Тип — это железо (реле или адресная лента), а не название. Применяется после перезагрузки модуля (~15 с).</div>
+      </details>
+      <div class="row">
+        <button class="btn" onclick="saveSettings()">Сохранить</button>
+        <button class="btn ghost" onclick="closeSettings()">Закрыть</button>
+      </div>
+    </div>
+    <div id="setMsg"></div>
+  </div>
 </div>
 
 <div class="ota-panel hidden" id="otaPanel">
@@ -239,32 +311,270 @@ function allCmd(act) {
   modules.forEach(m => cmd(m.ip, act));
 }
 
-async function loadModuleCard(m) {
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+// Admin calls (settings, Wi-Fi sharing) as plain form POSTs: a "simple" CORS
+// request, so the dashboard on one module can change another module directly.
+// The OTA key, if the network has one, is asked once and kept in this browser.
+const KEY_LS = 'smartmodule_key';
+async function post(url, data) {
+  const body = new URLSearchParams(data || {});
+  const k = localStorage.getItem(KEY_LS);
+  if (k) body.set('key', k);
+  let r;
+  try { r = await fetch(url, {method: 'POST', body}); } catch (e) { return null; }
+  if (r.status === 401) {
+    const nk = prompt('Нужен ключ OTA этой сети (один раз, браузер его запомнит):');
+    if (nk) { localStorage.setItem(KEY_LS, nk); return post(url, data); }
+  }
+  return r;
+}
+
+async function fillCard(div, m) {
   const sid = safeId(m.ip);
-  const existingCard = document.getElementById('card_' + sid);
-  if (existingCard) return;
-
-  const grid = document.getElementById('grid');
-  const div = document.createElement('div');
-  div.className = 'module-card';
-  div.id = 'card_' + sid;
-
   try {
     const resp = await fetch(`http://${m.ip}/ui`);
     let htmlFrag = await resp.text();
 
     htmlFrag = htmlFrag.replace(/{{ip}}/g, m.ip);
     htmlFrag = htmlFrag.replace(/{{safeid}}/g, sid);
-    htmlFrag = htmlFrag.replace(/{{name}}/g, m.name);
+    htmlFrag = htmlFrag.replace(/{{name}}/g, esc(m.name));
 
     div.innerHTML = htmlFrag;
+    div.classList.remove('offline');
   } catch(e) {
-    div.innerHTML = `<h3>${m.name}</h3><div class="status">Нет связи</div><div class="indicator">❌</div>`;
+    div.innerHTML = `<h3>${esc(m.name)}</h3><div class="status">Нет связи</div><div class="indicator">❌</div>`;
     div.classList.add('offline');
   }
+  // Added here, not in /ui, so it shows on modules with older firmware too.
+  const g = document.createElement('button');
+  g.className = 'gear';
+  g.title = 'Настройки';
+  g.setAttribute('aria-label', 'Настройки');
+  g.textContent = '⚙';
+  g.onclick = (ev) => { ev.stopPropagation(); openSettings(m.ip); };
+  div.appendChild(g);
+}
+
+async function loadModuleCard(m) {
+  const sid = safeId(m.ip);
+  const existingCard = document.getElementById('card_' + sid);
+  if (existingCard) {
+    // Renamed elsewhere (or from another dashboard): redraw the tile.
+    if (existingCard.dataset.name !== m.name) {
+      existingCard.dataset.name = m.name;
+      await fillCard(existingCard, m);
+    }
+    return;
+  }
+
+  const grid = document.getElementById('grid');
+  const div = document.createElement('div');
+  div.className = 'module-card';
+  div.id = 'card_' + sid;
+  div.dataset.name = m.name;
+  await fillCard(div, m);
 
   grid.appendChild(div);
   updateStatus(m);
+}
+
+// ── ⚙ settings dialog (talks to the module's own /settings) ──
+
+let setIp = null, setData = null, pickedType = 'relay';
+
+function $(id) { return document.getElementById(id); }
+
+async function openSettings(ip) {
+  setIp = ip; setData = null;
+  $('setBg').classList.remove('hidden');
+  $('setBody').classList.add('hidden');
+  $('setTitle').textContent = 'Настройки';
+  $('setSub').textContent = ip;
+  $('setMsg').textContent = 'Загрузка…';
+  try {
+    const r = await fetch(`http://${ip}/settings`);
+    if (!r.ok) throw new Error(r.status);
+    setData = await r.json();
+  } catch (e) {
+    $('setMsg').innerHTML = `Этот модуль на старой прошивке — у него ещё нет быстрых настроек. ` +
+      `Обнови его через «Настройки, прошивка» → «Обновить всю сеть» на мастере, ` +
+      `или открой <a href="http://${ip}/config">старую страницу настроек</a>.`;
+    return;
+  }
+  $('setName').value = setData.name;
+  pickedType = setData.savedType || setData.type;
+  $('setPin').value = setData.ledpin;
+  $('setTypeBox').open = false;
+  $('setMsg').textContent = '';
+  renderSettings();
+  $('setBody').classList.remove('hidden');
+}
+
+function renderSettings() {
+  const d = setData;
+  const isRgb = d.type === 'rgb';
+  $('setTitle').textContent = d.name;
+  $('setSub').textContent = `${setIp} · ${isRgb ? 'RGB-лента' : 'реле'} · ${d.id} · прошивка ${d.fw}`;
+  $('setRelay').classList.toggle('hidden', isRgb);
+  $('setRgb').classList.toggle('hidden', !isRgb);
+  $('setPowerBtn').textContent = d.power ? 'Выключить' : 'Включить';
+  $('setPowerBtn').className = d.power ? 'btn ok' : 'btn ghost';
+  $('invOff').classList.toggle('on', !d.invert);
+  $('invOn').classList.toggle('on', !!d.invert);
+  $('typeRelay').classList.toggle('on', pickedType !== 'rgb');
+  $('typeRgb').classList.toggle('on', pickedType === 'rgb');
+  $('pinRow').classList.toggle('hidden', pickedType !== 'rgb');
+}
+
+function closeSettings() {
+  $('setBg').classList.add('hidden');
+  setIp = null;
+}
+
+async function setPower() {
+  try {
+    const t = await (await fetch(`http://${setIp}/${setData.power ? 'off' : 'on'}`)).text();
+    setData.power = t.trim() === 'ON';
+  } catch (e) { $('setMsg').textContent = 'Нет связи с модулем'; return; }
+  renderSettings();
+  updateStatus({ip: setIp});
+}
+
+async function setInvert(v) {
+  const r = await post(`http://${setIp}/settings`, {invert: v ? '1' : '0'});
+  if (!r || !r.ok) { $('setMsg').textContent = 'Не получилось: ' + (r ? r.status : 'нет связи'); return; }
+  setData.invert = v;
+  $('setMsg').textContent = v ? 'Инверсия включена — проверь кнопкой «Включить».' : 'Инверсия выключена.';
+  renderSettings();
+}
+
+function setBlink() {
+  fetch(`http://${setIp}/test`).catch(() => {});
+  $('setMsg').textContent = 'Мигает 5 раз (~5 с) — смотри, какой свет моргает.';
+}
+
+function pickType(t) { pickedType = t; renderSettings(); }
+
+async function saveSettings() {
+  const ip = setIp;
+  const name = $('setName').value.trim();
+  if (!name) { $('setMsg').textContent = 'Название не может быть пустым'; return; }
+  const data = {name};
+  if (pickedType !== (setData.savedType || setData.type)) data.type = pickedType;
+  if (pickedType === 'rgb' && String($('setPin').value) !== String(setData.ledpin)) data.ledpin = $('setPin').value;
+  $('setMsg').textContent = 'Сохраняю…';
+  const r = await post(`http://${ip}/settings`, data);
+  if (!r || !r.ok) { $('setMsg').textContent = 'Не сохранилось: ' + (r ? r.status : 'нет связи'); return; }
+  const j = await r.json();
+  setData.name = name;
+  renderSettings();
+  const card = document.getElementById('card_' + safeId(ip));
+  if (j.reboot) {
+    $('setMsg').textContent = 'Сохранено. Модуль перезагружается (~15 с)…';
+    if (card) card.remove();
+    setTimeout(refreshModules, 15000);
+  } else {
+    $('setMsg').textContent = 'Сохранено ✔';
+    if (card) { card.dataset.name = name; fillCard(card, {ip, name}).then(() => updateStatus({ip})); }
+  }
+}
+
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && setIp) closeSettings(); });
+
+// ── New modules nearby (Wi-Fi sharing over ESP-NOW, see provision.cpp) ──
+
+const ncNames = {};   // what's typed into each newcomer's name field, by MAC
+let ncJoinedSeen = new Set();
+
+async function shareFor(min) {
+  if (min > 0 && !confirm('Раздавать Wi-Fi новым модулям ' + min + ' минут?\n\nВсе ненастроенные модули рядом подключатся к сети сами — просто включи их в розетку.')) return;
+  const r = await post('/provision/share', {min: String(min)});
+  if (r && r.status === 404) { alert('Этот модуль на старой прошивке — раздача появится после обновления.'); return; }
+  if (!r || !r.ok) { alert('Не получилось: ' + (r ? r.status : 'нет связи')); return; }
+  refreshNewcomers();
+}
+
+async function ncJoin(mac) {
+  const data = {mac};
+  if (ncNames[mac]) data.name = ncNames[mac].trim();
+  const r = await post('/provision/join', data);
+  if (!r || !r.ok) alert('Не получилось: ' + (r ? await r.text() : 'нет связи'));
+  refreshNewcomers();
+}
+
+// One by one, so each keeps the name typed for it.
+async function ncJoinAll(macs) {
+  for (const mac of macs) {
+    const data = {mac};
+    if (ncNames[mac]) data.name = ncNames[mac].trim();
+    const r = await post('/provision/join', data);
+    if (!r) break;
+  }
+  refreshNewcomers();
+}
+
+function ncBlink(mac) {
+  post('/provision/blink', {mac});
+}
+
+async function refreshNewcomers() {
+  const box = $('newBox');
+  // Don't redraw under the cursor while a name is being typed.
+  if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+  let d;
+  try { d = await (await fetch('/provision')).json(); } catch (e) { return; }
+  const legacy = d.legacy || [];
+  if (!d.ready || (!d.share && !d.newcomers.length && !legacy.length)) { box.classList.add('hidden'); return; }
+
+  let h = '';
+  if (d.share) {
+    h += `<div class="nc-top"><span>📡 <b>Раздаю Wi-Fi</b> ещё ${Math.max(1, Math.ceil(d.shareLeft / 60))} мин — новые модули подключаются сами, просто включай их.</span>` +
+         `<button class="btn ghost" onclick="shareFor(0)">Остановить</button></div>`;
+  } else {
+    h += `<div class="nc-top"><h2>🆕 Рядом новые модули</h2>` +
+         `<button class="btn ghost" onclick="shareFor(30)">Раздавать всем 30 мин</button></div>`;
+  }
+  if (!d.canShare) h += `<div class="muted">Wi-Fi этого модуля нельзя раздать: пароль длиннее 64 символов или ключ OTA длиннее 40.</div>`;
+
+  const waiting = d.newcomers.filter(n => n.state === 'waiting')
+    .concat(legacy.filter(l => l.state === 'waiting' || l.state === 'failed'));
+  const nameInput = (mac) => `<input placeholder="Название, напр. Кухня" maxlength="24" value="${esc(ncNames[mac] || '')}" oninput="ncNames['${mac}']=this.value">`;
+  for (const l of legacy) {
+    const title = `Модуль ${esc(l.id)} <span class="muted">· старая прошивка</span>`;
+    if (l.state === 'joined') {
+      h += `<div class="nc-row"><span class="nc-name">${l.name ? esc(l.name) : title}</span><span>✔ получил Wi-Fi, появится ниже через ~30 с. Потом обнови ему прошивку.</span></div>`;
+      if (!ncJoinedSeen.has(l.mac)) { ncJoinedSeen.add(l.mac); setTimeout(refreshModules, 30000); setTimeout(refreshModules, 50000); }
+    } else if (l.state === 'queued' || l.state === 'joining') {
+      h += `<div class="nc-row"><span class="nc-name">${title}</span><span class="muted">подключаю через его точку доступа — эта страница пропадёт секунд на 15</span></div>`;
+    } else {
+      h += `<div class="nc-row"><span class="nc-name">${title}${l.state === 'failed' ? ' <span class="muted">· не вышло, ещё раз?</span>' : ''}</span>` +
+           nameInput(l.mac) +
+           `<button class="btn" onclick="ncJoin('${l.mac}')"${d.canShare ? '' : ' disabled'}>Подключить</button></div>`;
+    }
+  }
+  for (const n of d.newcomers) {
+    const title = `Модуль ${esc(n.id)}${n.type === 'rgb' ? ' · лента' : ''}`;
+    if (n.state === 'joined') {
+      h += `<div class="nc-row"><span class="nc-name">${n.name ? esc(n.name) : title}</span><span>✔ получил Wi-Fi, появится ниже через ~20 с</span></div>`;
+      if (!ncJoinedSeen.has(n.mac)) { ncJoinedSeen.add(n.mac); setTimeout(refreshModules, 20000); setTimeout(refreshModules, 40000); }
+    } else if (n.state === 'sending') {
+      h += `<div class="nc-row"><span class="nc-name">${title}</span><span class="muted">передаю Wi-Fi…</span></div>`;
+    } else {
+      h += `<div class="nc-row"><span class="nc-name">${title}</span>` +
+           nameInput(n.mac) +
+           `<button class="btn warn" onclick="ncBlink('${n.mac}')">Мигнуть</button>` +
+           `<button class="btn" onclick="ncJoin('${n.mac}')"${d.canShare ? '' : ' disabled'}>Подключить</button></div>`;
+    }
+  }
+  if (waiting.length > 1 && d.canShare) {
+    const macs = JSON.stringify(waiting.map(n => n.mac)).replace(/"/g, "'");
+    h += `<div class="nc-row"><span class="nc-name"></span><button class="btn" onclick="ncJoinAll(${macs})">Подключить все (${waiting.length})</button></div>`;
+  }
+  box.innerHTML = h;
+  box.classList.remove('hidden');
 }
 
 async function updateStatus(m) {
@@ -296,7 +606,12 @@ async function updateStatus(m) {
   }
 }
 
+let refreshing = false;
 async function refreshModules() {
+  // An offline module can stall a pass for a while; two overlapping passes
+  // would both create its tile.
+  if (refreshing) return;
+  refreshing = true;
   try {
     const resp = await fetch('/modules');
     const data = await resp.json();
@@ -316,6 +631,7 @@ async function refreshModules() {
   } catch(e) {
     console.log('Ошибка загрузки modules');
   }
+  refreshing = false;
 }
 
 let ws = null;
@@ -421,8 +737,10 @@ function pollDeployStatus() {
 connectWebSocket();
 loadMaster();
 setInterval(loadMaster, 10000);
-setInterval(refreshModules, 60000);
+setInterval(refreshModules, 15000);
 refreshModules();
+refreshNewcomers();
+setInterval(refreshNewcomers, 3000);
 if (MY_ROLE === "master") pollDeployStatus();
 </script>
 </body>

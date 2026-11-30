@@ -15,6 +15,10 @@ bool netIsApMode();
 // come up within the timeout.
 bool netConnectSTA(const String& ssid, const String& pass);
 
+// Lets the STA join plain-WPA (not only WPA2+) networks. netConnectSTA()
+// calls it; anything else that calls WiFi.begin() for the home network must too.
+void netAllowOldWpa();
+
 // Computes broadcastIP for the current STA connection. Call after netConnectSTA.
 void netComputeBroadcastIP();
 

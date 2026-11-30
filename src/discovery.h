@@ -12,3 +12,7 @@ void discoveryLoop();
 // Fills ip/name and returns true if a master has announced itself recently
 // (within MODULE_TIMEOUT). Returns false if none is currently known/reachable.
 bool discoveryGetMaster(String& ip, String& name);
+
+// Makes the next discoveryLoop() announce right away (after a rename, so the
+// other dashboards pick up the new name within a second, not ANNOUNCE_INTERVAL).
+void discoveryAnnounceSoon();

@@ -4,9 +4,38 @@
 #include "health.h"
 #include "relay.h"
 #include "rgb.h"
+#include "discovery.h"
+#include "provision.h"
+#include <ArduinoJson.h>
 
 static bool apModeActive = false;
 static unsigned long apIdleSince = 0;
+static unsigned long restartAtMs = 0;
+// Set once in netStartApMode(). Credentials only change through a save,
+// which reboots - and asking NVS for a missing key logs an error, which
+// netTick() would otherwise do on every loop() of a fresh module.
+static bool apHasSavedWifi = false;
+
+// Why the last attempt to join the saved network failed (Wi-Fi driver reason
+// code, 0 = none yet). The fallback setup page shows it in words, so a wrong
+// password and a router the module can't see stop looking the same.
+static volatile uint8_t lastStaFailReason = 0;
+
+static const char* staFailText(uint8_t reason) {
+  switch (reason) {
+    case 0: return "";
+    case WIFI_REASON_NO_AP_FOUND: return "сеть не найдена (выключен роутер, 5 ГГц вместо 2.4 или далеко)";
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_802_1X_AUTH_FAILED: return "неверный пароль";
+    case WIFI_REASON_ASSOC_FAIL:
+    case WIFI_REASON_ASSOC_EXPIRE:
+    case WIFI_REASON_AUTH_EXPIRE: return "роутер не пустил (занят или фильтр по MAC)";
+    case WIFI_REASON_BEACON_TIMEOUT: return "связь с роутером пропала";
+    default: return "ошибка Wi-Fi";
+  }
+}
 
 // How long a module that already has WiFi credentials sits in the fallback
 // setup AP with nobody connected to it before rebooting to retry the saved
@@ -32,6 +61,7 @@ static String renderConfigPage() {
     h1{text-align:center; color:#1a73e8;}
     label{display:block; margin:12px 0 4px; font-weight:500;}
     input, button{width:100%; padding:12px; margin:6px 0; border-radius:8px; border:1px solid #ccc; box-sizing:border-box; font-size:16px;}
+    input[type=radio]{width:auto; margin-right:8px;}
     button{background:#1a73e8; color:white; border:none; cursor:pointer;}
     button:hover{background:#1557b0;}
     .radio-group{margin:12px 0;}
@@ -39,10 +69,21 @@ static String renderConfigPage() {
     .test-btn{background:#fbbc05; color:#202124; font-weight:600; margin-top:18px;}
     .test-btn:hover{background:#f9ab00;}
     #testStatus{font-size:14px; color:#5f6368; min-height:1.2em;}
+    .note{background:#e8f0fe; border-radius:10px; padding:12px 14px; font-size:14px; line-height:1.45;}
+    .live{background:#fff; border:1px solid #dadce0; border-radius:12px; padding:12px 14px; margin:16px 0;}
+    .live-title{font-weight:600; margin-bottom:4px;}
+    .live-row{display:flex; gap:10px;}
+    .live-row button{margin:6px 0;}
+    #pwrBtn.on{background:#34a853;}
+    #invBtn{background:#fff; color:#1a73e8; border:2px solid #1a73e8;}
+    #invBtn.on{background:#1a73e8; color:#fff;}
+    #invBtn[hidden]{display:none;}
   </style>
 </head>
 <body>
 <h1>Настройка модуля</h1>
+
+{{sharenote}}
 
 <form id="setupForm" action="{{action}}" method="POST">
   <label>Wi-Fi SSID</label>
@@ -52,24 +93,30 @@ static String renderConfigPage() {
   <input type="password" name="pass" placeholder="оставьте пустым, чтобы не менять">
 
   <label>Имя модуля (комната)</label>
-  <input type="text" name="name" value="{{name}}" required>
+  <input type="text" name="name" value="{{name}}" maxlength="24" required>
 
   <div class="radio-group">
-    <label><input type="radio" name="role" value="slave" {{checkedSlave}}> Обычный модуль (slave)</label><br>
+    <label><input type="radio" name="role" value="slave" {{checkedSlave}}> Обычный модуль (slave)</label>
     <label><input type="radio" name="role" value="master" {{checkedMaster}}> Главный модуль (master)</label>
   </div>
 
   <div class="radio-group">
-    <label><input type="radio" name="type" value="relay" {{checkedRelay}}> Реле (свет/розетка вкл-выкл)</label><br>
+    <label><input type="radio" name="type" value="relay" {{checkedRelay}}> Реле (свет/розетка вкл-выкл)</label>
     <label><input type="radio" name="type" value="rgb" {{checkedRgb}}> RGB-подсветка (лента WS2812)</label>
   </div>
 
-  <div class="radio-group">
-    <label><input type="checkbox" name="invert" value="1" {{checkedInvert}}> Реле инвертировано (другая ревизия платы — включается высоким уровнем, а не низким; не относится к RGB-модулю)</label>
+  <div class="live" id="live">
+    <div class="live-title">Проверка прямо сейчас</div>
+    <div class="live-row">
+      <button type="button" id="pwrBtn" onclick="livePower()">Включить</button>
+      <button type="button" id="invBtn" onclick="liveInvert()">Инверсия: выкл</button>
+    </div>
+    <p class="hint" id="liveHint"></p>
   </div>
+  <input type="hidden" name="invert" id="invField" value="{{invertVal}}">
 
-  <label>Пин данных RGB-ленты (GPIO, только для RGB-модуля)</label>
-  <input type="number" name="ledpin" min="0" max="21" value="{{ledpin}}">
+  <label>Пин данных RGB-ленты (GPIO 0–10, только для RGB-модуля)</label>
+  <input type="number" name="ledpin" min="0" max="10" value="{{ledpin}}">
 
   <label>Ключ OTA (общий для всей сети, необязательно)</label>
   <input type="text" name="otakey" placeholder="оставьте пустым, чтобы не менять" value="{{keyfield}}">
@@ -85,6 +132,58 @@ static String renderConfigPage() {
 
 <script>
 const CURRENT_TYPE = "{{currentType}}";
+let live = {power: false, invert: {{invertVal}} === 1};
+
+function keyBody() {
+  const b = new URLSearchParams();
+  const k = document.querySelector('input[name=key]');
+  if (k && k.value) b.set('key', k.value);
+  return b;
+}
+
+function paintLive() {
+  const isRelay = CURRENT_TYPE !== 'rgb';
+  const pwr = document.getElementById('pwrBtn');
+  pwr.textContent = live.power ? 'Выключить' : 'Включить';
+  pwr.classList.toggle('on', live.power);
+  const inv = document.getElementById('invBtn');
+  inv.hidden = !isRelay;
+  inv.textContent = 'Инверсия: ' + (live.invert ? 'вкл' : 'выкл');
+  inv.classList.toggle('on', live.invert);
+  document.getElementById('invField').value = live.invert ? '1' : '0';
+  document.getElementById('liveHint').textContent = isRelay
+    ? 'Сейчас реле ' + (live.power ? 'ВКЛЮЧЕНО' : 'ВЫКЛЮЧЕНО') + '. Если свет делает наоборот — нажми «Инверсия». Применяется сразу, без перезагрузки.'
+    : 'Включает и выключает ленту прямо сейчас.';
+}
+
+async function loadLive() {
+  try {
+    const d = await (await fetch('/settings')).json();
+    live.power = !!d.power;
+    live.invert = !!d.invert;
+  } catch (e) {}
+  paintLive();
+}
+
+async function livePower() {
+  try {
+    const t = await (await fetch(live.power ? '/off' : '/on')).text();
+    live.power = t.trim() === 'ON';
+  } catch (e) {}
+  paintLive();
+}
+
+async function liveInvert() {
+  const b = keyBody();
+  b.set('invert', live.invert ? '0' : '1');
+  try {
+    const r = await fetch('/settings', {method: 'POST', body: b});
+    if (r.status === 401) { alert('Сначала введите текущий ключ OTA внизу формы'); return; }
+    if (r.ok) live.invert = !live.invert;
+  } catch (e) {}
+  paintLive();
+}
+
 function runTest() {
   const st = document.getElementById('testStatus');
   const chosen = document.querySelector('input[name=type]:checked');
@@ -96,18 +195,21 @@ function runTest() {
     .then(r => { st.textContent = (r.ok ? 'Мигает 5 раз (~5 с)' : 'Ошибка: ' + r.status) + note; })
     .catch(() => { st.textContent = 'Нет связи с модулем'; });
 }
+
+paintLive();
+loadLive();
 </script>
 </body>
 </html>
 )rawliteral";
 
-  page.replace("{{ssid}}", prefs.getString("ssid", ""));
-  page.replace("{{name}}", deviceName);
+  page.replace("{{ssid}}", htmlEscape(prefs.isKey("ssid") ? prefs.getString("ssid", "") : String("")));
+  page.replace("{{name}}", htmlEscape(deviceName));
   page.replace("{{checkedSlave}}", checkedSlave);
   page.replace("{{checkedMaster}}", checkedMaster);
   page.replace("{{checkedRelay}}", checkedRelay);
   page.replace("{{checkedRgb}}", checkedRgb);
-  page.replace("{{checkedInvert}}", prefs.getBool("invert", false) ? "checked" : "");
+  page.replace("{{invertVal}}", prefs.getBool("invert", false) ? "1" : "0");
   page.replace("{{ledpin}}", String(prefs.getUChar("ledpin", 0)));
   page.replace("{{keyfield}}", "");
   page.replace("{{currentType}}", currentType);
@@ -117,6 +219,24 @@ function runTest() {
 static void handleConfigForm(AsyncWebServerRequest* r, const String& action) {
   String page = renderConfigPage();
   page.replace("{{action}}", action);
+  // Only a factory-fresh module listens for Wi-Fi from its neighbours.
+  bool fresh = !prefs.isKey("ssid");
+  String failNote;
+  if (!fresh && lastStaFailReason) {
+    failNote = "<p class=\"note\" style=\"background:#fce8e6\"><b>Не подключился к «" + htmlEscape(prefs.getString("ssid", "")) +
+               "»:</b> " + staFailText(lastStaFailReason) + " (код " + String(lastStaFailReason) +
+               "). Поправь и сохрани — или подожди: через 3 минуты модуль попробует ещё раз сам.</p>";
+  }
+  page.replace(
+    "{{sharenote}}",
+    !fresh ? failNote :
+    fresh
+      ? "<p class=\"note\"><b>Уже есть настроенный модуль дома?</b> Тогда тут ничего вводить не надо: "
+        "открой его страницу — там появится «Новый модуль» с кнопкой «Подключить», и он передаст этому "
+        "модулю Wi-Fi сам. Первые 30 минут после настройки модуль раздаёт Wi-Fi новым соседям "
+        "автоматически.</p>"
+      : ""
+  );
   // The fallback setup AP (see netStartApMode) keeps every saved setting,
   // including the key, so it's required on /save as well as /config — an open
   // setup AP must not let anyone nearby reconfigure a deployed module.
@@ -134,8 +254,6 @@ static void handleConfigForm(AsyncWebServerRequest* r, const String& action) {
   r->send(200, "text/html; charset=utf-8", page);
 }
 
-static unsigned long restartAtMs = 0;
-
 static void handleConfigSave(AsyncWebServerRequest* r) {
   if (!adminKeyOk(r)) {
     r->send(401, "text/plain; charset=utf-8", "Неверный ключ OTA");
@@ -150,7 +268,9 @@ static void handleConfigSave(AsyncWebServerRequest* r) {
   if (r->hasParam("type", true)) typeVal = r->getParam("type", true)->value();
   if (r->hasParam("otakey", true)) otakey = r->getParam("otakey", true)->value();
   if (r->hasParam("ledpin", true)) ledpinStr = r->getParam("ledpin", true)->value();
-  bool invert = r->hasParam("invert", true);
+  // Hidden field driven by the live «Инверсия» button ("0"/"1"); older pages
+  // sent a checkbox that was simply present ("1") or absent.
+  bool invert = r->hasParam("invert", true) && r->getParam("invert", true)->value() == "1";
 
   if (ssid == "") {
     r->send(400, "text/plain; charset=utf-8", "SSID обязателен");
@@ -162,21 +282,126 @@ static void handleConfigSave(AsyncWebServerRequest* r) {
   if (pass.length() == 0) pass = prefs.getString("pass", "");
   if (otakey.length() == 0) otakey = otaKey();
   uint8_t ledpin = ledpinStr.length() ? (uint8_t)ledpinStr.toInt() : prefs.getUChar("ledpin", 0);
+  name.trim();
+  name = utf8Truncate(name, NAME_MAX_BYTES);
 
   prefs.putString("ssid", ssid);
   prefs.putString("pass", pass);
-  prefs.putString("name", name.length() > 0 ? name : "Module");
+  prefs.putString("name", name.length() > 0 ? name : defaultModuleName());
   prefs.putString("role", roleVal == "master" ? "master" : "slave");
   prefs.putString("type", typeVal == "rgb" ? "rgb" : "relay");
   prefs.putString("otakey", otakey);
   prefs.putBool("invert", invert);
   prefs.putUChar("ledpin", ledpin);
 
-  r->send(200, "text/plain; charset=utf-8", "Сохранено. Перезагрузка...");
+  // First module set up by hand (setup AP form): after the reboot it hands the
+  // network to new modules nearby on its own for a while.
+  bool fromSetupAp = r->url() == "/save";
+  if (fromSetupAp) provisionShareAfterReboot();
+
+  r->send(
+    200, "text/plain; charset=utf-8",
+    fromSetupAp
+      ? "Сохранено. Перезагрузка...\n\nСледующие 30 минут этот модуль сам раздаёт Wi-Fi новым модулям рядом — просто включай их в розетку."
+      : "Сохранено. Перезагрузка..."
+  );
   // Restart from loop() shortly after, not here: this handler runs on the
   // AsyncTCP task, and blocking it with delay()+restart() can tear the
   // connection down before the response actually reaches the client.
   restartAtMs = millis() + 800;
+}
+
+// ── /settings: JSON for the dashboard's ⚙ dialog and the setup page ──
+
+static bool paramPresent(AsyncWebServerRequest* r, const char* k) {
+  return r->hasParam(k, true) || r->hasParam(k);
+}
+
+static String paramValue(AsyncWebServerRequest* r, const char* k) {
+  if (r->hasParam(k, true)) return r->getParam(k, true)->value();
+  if (r->hasParam(k)) return r->getParam(k)->value();
+  return "";
+}
+
+static void handleSettingsGet(AsyncWebServerRequest* r) {
+  JsonDocument doc;
+  doc["api"] = 2;
+  doc["name"] = deviceName;
+  doc["type"] = moduleType;
+  doc["savedType"] = prefs.getString("type", "relay");
+  doc["role"] = role;
+  doc["invert"] = moduleType == "rgb" ? prefs.getBool("invert", false) : relayIsInverted();
+  doc["ledpin"] = prefs.getUChar("ledpin", 0);
+  doc["power"] = moduleType == "rgb" ? rgbPower : relayState;
+  doc["fw"] = FIRMWARE_VERSION;
+  doc["mac"] = WiFi.macAddress();
+  doc["id"] = macShortId();
+  doc["keyRequired"] = otaKey().length() > 0;
+  doc["ap"] = apModeActive;
+  doc["up"] = millis() / 1000;
+  doc["wifiFail"] = lastStaFailReason;
+  doc["heap"] = ESP.getFreeHeap();
+  String buf;
+  serializeJson(doc, buf);
+  r->send(200, "application/json; charset=utf-8", buf);
+}
+
+// Form fields, all optional: name, invert (0/1), type (relay/rgb),
+// ledpin (0-10), role (slave/master), key. Name and invert apply at once;
+// type, LED pin (on an RGB module) and role need a reboot, which this
+// schedules and reports as {"reboot":true}.
+static void handleSettingsPost(AsyncWebServerRequest* r) {
+  if (!adminKeyOk(r)) {
+    r->send(401, "application/json; charset=utf-8", "{\"ok\":false,\"error\":\"key\"}");
+    return;
+  }
+  bool reboot = false;
+
+  if (paramPresent(r, "name")) {
+    String n = paramValue(r, "name");
+    n.trim();
+    n = utf8Truncate(n, NAME_MAX_BYTES);
+    if (n.length() && n != deviceName) {
+      prefs.putString("name", n);
+      deviceName = n;
+      discoveryAnnounceSoon();
+    }
+  }
+
+  if (paramPresent(r, "invert")) {
+    bool inv = paramValue(r, "invert") == "1";
+    if (moduleType == "rgb") prefs.putBool("invert", inv);
+    else relaySetInverted(inv);
+  }
+
+  String newType = prefs.getString("type", "relay");
+  if (paramPresent(r, "type")) {
+    String t = paramValue(r, "type") == "rgb" ? "rgb" : "relay";
+    if (t != newType) {
+      prefs.putString("type", t);
+      newType = t;
+    }
+  }
+  if (newType != moduleType) reboot = true;
+
+  if (paramPresent(r, "ledpin")) {
+    long pin = paramValue(r, "ledpin").toInt();
+    if (pin >= 0 && pin <= 10 && pin != prefs.getUChar("ledpin", 0)) {
+      prefs.putUChar("ledpin", (uint8_t)pin);
+      if (newType == "rgb") reboot = true;
+    }
+  }
+
+  if (paramPresent(r, "role")) {
+    String ro = paramValue(r, "role") == "master" ? "master" : "slave";
+    if (ro != role) {
+      prefs.putString("role", ro);
+      reboot = true;
+    }
+  }
+
+  r->send(200, "application/json; charset=utf-8", reboot ? "{\"ok\":true,\"reboot\":true}" : "{\"ok\":true,\"reboot\":false}");
+  if (reboot) restartAtMs = millis() + 800;
 }
 
 void netTick() {
@@ -186,7 +411,7 @@ void netTick() {
 
   // Fallback AP on a module that already has credentials: nobody is setting
   // it up, so reboot and try the saved network again.
-  if (apModeActive && prefs.getString("ssid", "") != "") {
+  if (apModeActive && apHasSavedWifi) {
     if (WiFi.softAPgetStationNum() > 0) {
       apIdleSince = millis();
     } else if (millis() - apIdleSince > AP_FALLBACK_RETRY_MS) {
@@ -207,6 +432,9 @@ void netRegisterConfigRoutes() {
   });
   server.on("/config", HTTP_POST, handleConfigSave);
 
+  server.on("/settings", HTTP_GET, handleSettingsGet);
+  server.on("/settings", HTTP_POST, handleSettingsPost);
+
   // Open like /toggle: it only blinks the output, changes no settings.
   server.on("/test", HTTP_GET, [](AsyncWebServerRequest* r) {
     if (moduleType == "rgb") rgbTestStart();
@@ -218,8 +446,12 @@ void netRegisterConfigRoutes() {
 void netStartApMode() {
   apModeActive = true;
   apIdleSince = millis();
+  // A factory-fresh module also listens for a neighbour handing it the Wi-Fi
+  // (provision.cpp): that needs the STA interface up next to the AP.
+  apHasSavedWifi = prefs.isKey("ssid") && prefs.getString("ssid", "") != "";
+  bool fresh = !apHasSavedWifi;
   WiFi.disconnect(true);
-  WiFi.mode(WIFI_AP);
+  WiFi.mode(fresh ? WIFI_AP_STA : WIFI_AP);
   WiFi.softAPConfig(apIP, apIP, apSubnet);
   WiFi.softAP(apSSID);
 
@@ -228,15 +460,37 @@ void netStartApMode() {
   });
   server.on("/save", HTTP_POST, handleConfigSave);
   netRegisterConfigRoutes();
+  // /on, /off, /toggle for the live «Включить» button on the setup page.
+  if (moduleType == "rgb") rgbRegisterRoutes();
+  else relayRegisterRoutes();
 
   ws.onEvent(wsOnEvent);
   server.addHandler(&ws);
 
   server.begin();
+  DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
+
+  if (fresh) provisionBeginNewcomer();
+}
+
+void netAllowOldWpa() {
+  // The Arduino core refuses anything below WPA2 by default, so a router whose
+  // 2.4 GHz band is set to plain WPA ("WPA-Personal", even with AES/CCMP) is
+  // never joined: the module just falls back to its setup AP forever.
+  WiFi.setMinSecurity(WIFI_AUTH_WPA_PSK);
 }
 
 bool netConnectSTA(const String& ssid, const String& pass) {
+  static bool hooked = false;
+  if (!hooked) {
+    hooked = true;
+    WiFi.onEvent(
+      [](arduino_event_id_t, arduino_event_info_t info) { lastStaFailReason = info.wifi_sta_disconnected.reason; },
+      ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  }
+  lastStaFailReason = 0;
   WiFi.mode(WIFI_STA);
+  netAllowOldWpa();
   WiFi.begin(ssid.c_str(), pass.c_str());
   WiFi.setSleep(false);
 
@@ -245,7 +499,10 @@ bool netConnectSTA(const String& ssid, const String& pass) {
     delay(400);
     healthFeedWatchdog();  // this runs before loop() starts feeding it
   }
-  return WiFi.status() == WL_CONNECTED;
+  bool ok = WiFi.status() == WL_CONNECTED;
+  if (ok) lastStaFailReason = 0;
+  else if (!lastStaFailReason) lastStaFailReason = WIFI_REASON_NO_AP_FOUND;
+  return ok;
 }
 
 void netComputeBroadcastIP() {

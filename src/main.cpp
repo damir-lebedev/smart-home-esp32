@@ -7,9 +7,13 @@
 #include "web_ui.h"
 #include "ota.h"
 #include "health.h"
+#include "provision.h"
 
 void setup() {
   healthInitWatchdog();
+  // Native USB port (HWCDC). Output is dropped, not blocked on, while no USB
+  // host is attached, so this is free on a module powered from the wall.
+  USBSerial.begin();
 
   prefs.begin("smartmod", false);
   moduleType = prefs.getString("type", "relay");
@@ -25,9 +29,11 @@ void setup() {
     relayForceOff();
   }
 
-  String savedSsid = prefs.getString("ssid", "");
-  String savedPass = prefs.getString("pass", "");
-  deviceName = prefs.getString("name", "Module");
+  String savedSsid = prefs.isKey("ssid") ? prefs.getString("ssid", "") : String("");
+  String savedPass = prefs.isKey("pass") ? prefs.getString("pass", "") : String("");
+  deviceName = prefs.getString("name", defaultModuleName());
+  // Room for any later rename without reallocating (see NAME_MAX_BYTES).
+  deviceName.reserve(NAME_MAX_BYTES + 16);
   role = prefs.getString("role", "slave");
 
   if (moduleType != "rgb") {
@@ -65,6 +71,8 @@ void setup() {
   netComputeBroadcastIP();
   Serial.print("Calculated broadcast IP: ");
   Serial.println(broadcastIP);
+  USBSerial.printf("[boot] %s \"%s\" %s, IP %s, fw %s\n", moduleType.c_str(), deviceName.c_str(), role.c_str(),
+                   WiFi.localIP().toString().c_str(), FIRMWARE_VERSION);
 
   udp.begin(UDP_PORT);
 
@@ -75,6 +83,7 @@ void setup() {
     relayRegisterRoutes();
   }
   netRegisterConfigRoutes();
+  provisionRegisterRoutes();
 
   webUiRegisterDashboardRoute();
 
@@ -89,6 +98,9 @@ void setup() {
   // without this, those are cross-origin requests the browser would refuse
   // to let the page read the response of.
   DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
+
+  // Hands our Wi-Fi to factory-fresh modules nearby (ESP-NOW, provision.cpp).
+  provisionBeginStation();
 }
 
 void loop() {
@@ -97,6 +109,7 @@ void loop() {
   // Relay only animates during /test; otherwise it just reacts to /on, /off, /toggle.
   if (moduleType == "rgb") rgbLoop();
   else relayTestLoop();
+  provisionLoop();
 
   // Setup AP: no LAN to announce on, no OTA — the network side isn't set up.
   if (netIsApMode()) return;
