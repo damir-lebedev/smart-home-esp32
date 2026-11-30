@@ -6,6 +6,7 @@
 #include "rgb.h"
 #include "discovery.h"
 #include "provision.h"
+#include "mdns_name.h"
 #include <ArduinoJson.h>
 
 static bool apModeActive = false;
@@ -336,6 +337,7 @@ static void handleSettingsGet(AsyncWebServerRequest* r) {
   doc["fw"] = FIRMWARE_VERSION;
   doc["mac"] = WiFi.macAddress();
   doc["id"] = macShortId();
+  doc["host"] = apModeActive ? String("") : mdnsHost() + ".local";
   doc["keyRequired"] = otaKey().length() > 0;
   doc["ap"] = apModeActive;
   doc["up"] = millis() / 1000;
@@ -365,6 +367,7 @@ static void handleSettingsPost(AsyncWebServerRequest* r) {
       prefs.putString("name", n);
       deviceName = n;
       discoveryAnnounceSoon();
+      mdnsRefreshSoon();
     }
   }
 

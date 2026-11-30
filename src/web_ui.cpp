@@ -221,6 +221,7 @@ void webUiRegisterDashboardRoute() {
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="setTitle">
     <h2 id="setTitle">Настройки</h2>
     <div class="muted" id="setSub"></div>
+    <div class="muted hidden" id="setHost" style="margin-top:6px"></div>
     <div id="setBody" class="hidden">
       <label for="setName">Название</label>
       <input type="text" id="setName" maxlength="24" autocomplete="off">
@@ -418,6 +419,9 @@ function renderSettings() {
   const isRgb = d.type === 'rgb';
   $('setTitle').textContent = d.name;
   $('setSub').textContent = `${setIp} · ${isRgb ? 'RGB-лента' : 'реле'} · ${d.id} · прошивка ${d.fw}`;
+  // Name-based address: survives the router handing out another IP.
+  $('setHost').classList.toggle('hidden', !d.host);
+  if (d.host) $('setHost').innerHTML = `Для Siri / Команд: <b>http://${esc(d.host)}/toggle</b> (или /on, /off) — работает, даже если роутер сменит IP`;
   $('setRelay').classList.toggle('hidden', isRgb);
   $('setRgb').classList.toggle('hidden', !isRgb);
   $('setPowerBtn').textContent = d.power ? 'Выключить' : 'Включить';
@@ -470,6 +474,7 @@ async function saveSettings() {
   if (!r || !r.ok) { $('setMsg').textContent = 'Не сохранилось: ' + (r ? r.status : 'нет связи'); return; }
   const j = await r.json();
   setData.name = name;
+  try { const s2 = await (await fetch(`http://${ip}/settings`)).json(); setData.host = s2.host; } catch (e) {}
   renderSettings();
   const card = document.getElementById('card_' + safeId(ip));
   if (j.reboot) {

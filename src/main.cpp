@@ -8,6 +8,7 @@
 #include "ota.h"
 #include "health.h"
 #include "provision.h"
+#include "mdns_name.h"
 
 void setup() {
   healthInitWatchdog();
@@ -99,6 +100,9 @@ void setup() {
   // to let the page read the response of.
   DefaultHeaders::Instance().addHeader("Access-Control-Allow-Origin", "*");
 
+  // <name>.local, so iPhone Shortcuts don't depend on the DHCP-assigned IP.
+  mdnsBegin();
+
   // Hands our Wi-Fi to factory-fresh modules nearby (ESP-NOW, provision.cpp).
   provisionBeginStation();
 }
@@ -115,5 +119,6 @@ void loop() {
   if (netIsApMode()) return;
   healthWatchWifi();
   discoveryLoop();
+  mdnsLoop();
   otaLoop();
 }
