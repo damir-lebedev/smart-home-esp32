@@ -40,7 +40,7 @@ PROCESS_CHANGES = {
     'enable_support': '0',
     'brim_type': 'no_brim',
     'fuzzy_skin': 'external',            # «Контур»: only outer walls
-    'fuzzy_skin_thickness': '0.3',
+    'fuzzy_skin_thickness': '0.2',
     'fuzzy_skin_point_distance': '0.8',
     'fuzzy_skin_first_layer': '0',
 }
