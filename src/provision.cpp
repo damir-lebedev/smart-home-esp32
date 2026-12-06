@@ -239,6 +239,8 @@ unsigned long lastHelloAt = 0;
 unsigned long lockedUntil = 0;
 uint8_t lockedChan = 0;
 bool lockedExact = false;  // lockedChan came from the station itself, not guessed
+unsigned long lastBlinkAt = 0;
+const unsigned long BLINK_DEDUP_MS = 4000;
 
 bool credsSaved = false;
 uint8_t ackMac[6];
@@ -349,7 +351,10 @@ void newcomerLoop() {
       }
       lockedUntil = now + LOCK_MS;
       sweeping = false;
-      if (type == F_BLINK) {
+      // Stations repeat BLINK for weak links: act on the first copy only.
+      if (type == F_BLINK && (lastBlinkAt == 0 || now - lastBlinkAt >= BLINK_DEDUP_MS)) {
+        lastBlinkAt = now;
+        PLOG("[share] blink from %s\n", macToString(f.mac).c_str());
         if (moduleType == "rgb") rgbTestStart();
         else relayTestStart();
       }
@@ -421,7 +426,8 @@ struct Newcomer {
   bool autoTried;      // auto-share already queued for this key (don't loop forever)
   uint8_t credsLeft;   // CREDS frames still to send
   unsigned long lastCredsAt;
-  bool blinkPending;
+  uint8_t blinkLeft;   // BLINK copies still to send
+  unsigned long lastBlinkAt;
   bool joined;
   unsigned long joinedAt;
   char name[NAME_FIELD_MAX + 1];
@@ -434,8 +440,13 @@ unsigned long shareUntil = 0;  // millis(); 0 = off
 
 const unsigned long NEWCOMER_GONE_MS = 20000;
 const unsigned long JOINED_KEEP_MS = 90000;
-const uint8_t CREDS_TRIES = 5;
+// A newcomer at the edge of the house's coverage may hear only one frame in
+// ten or twenty. Keep sending until it ACKs (credsLeft drops to 0), for about
+// 14 s; a newcomer that already saved the Wi-Fi just ACKs the extra copies.
+const uint8_t CREDS_TRIES = 40;
 const unsigned long CREDS_RETRY_MS = 350;
+const uint8_t BLINK_COPIES = 5;  // the newcomer acts on the first one it hears
+const unsigned long BLINK_RETRY_MS = 400;
 
 bool shareActive() {
   return shareUntil && (long)(shareUntil - millis()) > 0;
@@ -584,8 +595,9 @@ void stationLoop() {
 
   for (auto& n : newcomers) {
     if (!n.used) continue;
-    if (n.blinkPending) {
-      n.blinkPending = false;
+    if (n.blinkLeft && now - n.lastBlinkAt >= BLINK_RETRY_MS) {
+      n.lastBlinkAt = now;
+      n.blinkLeft--;
       sendFrame(n.mac, F_BLINK, &myChan, 1);
     }
     if (n.credsLeft && now - n.lastCredsAt >= CREDS_RETRY_MS) {
@@ -1040,7 +1052,8 @@ void provisionRegisterRoutes() {
       r->send(404, "text/plain; charset=utf-8", "Модуль больше не слышно");
       return;
     }
-    n->blinkPending = true;
+    n->blinkLeft = BLINK_COPIES;
+    n->lastBlinkAt = 0;
     r->send(200, "text/plain; charset=utf-8", "OK");
   });
 }
