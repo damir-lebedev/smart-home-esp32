@@ -30,11 +30,16 @@ namespace {
 // ── Wire format ──
 // Every frame: "SMH1" + type byte.
 //   HELLO  newcomer -> broadcast : + X25519 public key (32) + flags (bit0 = RGB)
-//   SEEN   station  -> newcomer  : (nothing) "I hear you, stay on this channel"
+//   SEEN   station  -> newcomer  : + station's channel (1) "I hear you, come to this channel"
 //   CREDS  station  -> newcomer  : + station public key (32) + nonce (12) + GCM tag (16)
 //                                  + ciphertext of [len,ssid][len,pass][len,otakey][len,name]
 //   ACK    newcomer -> station   : (nothing) "saved, rebooting"
-//   BLINK  station  -> newcomer  : (nothing) blink 5 times, so you see which one it is
+//   BLINK  station  -> newcomer  : + station's channel (1) blink 5 times, so you see which one it is
+// SEEN/BLINK from older firmware have no body: then the newcomer stays on
+// whatever channel it heard them on. That is not always the station's
+// channel: 2.4 GHz channels overlap, so a module nearby on channel 10 hears
+// a HELLO sent on 9 and answers it, and a newcomer that settled on 9 then
+// loses the long CREDS frames. The explicit channel fixes that.
 // Only CREDS carries anything secret, and it is authenticated (the 5 header
 // bytes are GCM additional data). SEEN/BLINK/ACK can be spoofed by anyone
 // with an ESP32 nearby; the worst they do is blink a module or pin it to one
@@ -233,6 +238,7 @@ unsigned long phaseAt = 0;
 unsigned long lastHelloAt = 0;
 unsigned long lockedUntil = 0;
 uint8_t lockedChan = 0;
+bool lockedExact = false;  // lockedChan came from the station itself, not guessed
 
 bool credsSaved = false;
 uint8_t ackMac[6];
@@ -326,8 +332,21 @@ void newcomerLoop() {
   while (xQueueReceive(rxQueue, &f, 0) == pdTRUE) {
     uint8_t type = f.data[4];
     if (type == F_SEEN || type == F_BLINK) {
-      if (!lockedChan || lockedChan != curChan) PLOG("[share] station %s on channel %u\n", macToString(f.mac).c_str(), curChan);
-      lockedChan = curChan;
+      uint8_t ch = curChan;
+      bool exact = false;
+      if (f.len > HDR && f.data[HDR] >= 1 && f.data[HDR] <= 13) {
+        ch = f.data[HDR];
+        exact = true;
+      }
+      // A body-less SEEN (older firmware) only says "heard you here": don't
+      // let it pull us off a channel a station named outright.
+      bool keep = lockedExact && !exact && (long)(lockedUntil - now) > 0;
+      if (!keep) {
+        if (lockedChan != ch) PLOG("[share] station %s on channel %u%s\n", macToString(f.mac).c_str(), ch, exact ? "" : " (guessed)");
+        lockedChan = ch;
+        lockedExact = exact;
+        setChannel(ch);
+      }
       lockedUntil = now + LOCK_MS;
       sweeping = false;
       if (type == F_BLINK) {
@@ -350,7 +369,10 @@ void newcomerLoop() {
   }
 
   bool locked = lockedChan && (long)(lockedUntil - now) > 0;
-  if (!locked) lockedChan = 0;
+  if (!locked) {
+    lockedChan = 0;
+    lockedExact = false;
+  }
 
   // Someone is on the setup AP with a phone: keep the radio still so the
   // page doesn't drop, just keep saying hello on this channel.
@@ -518,6 +540,7 @@ void sendCreds(Newcomer& n) {
 
 void stationLoop() {
   unsigned long now = millis();
+  uint8_t myChan = (uint8_t)WiFi.channel();  // the newcomer must be here to hear CREDS
   Guard g(pdMS_TO_TICKS(20));
   if (!g.ok) return;
 
@@ -547,7 +570,7 @@ void stationLoop() {
         n->credsLeft = CREDS_TRIES;
         n->lastCredsAt = 0;
       }
-      sendFrame(f.mac, F_SEEN);
+      sendFrame(f.mac, F_SEEN, &myChan, 1);
     } else if (type == F_ACK) {
       Newcomer* n = findNewcomer(f.mac);
       if (n && !n->joined) {
@@ -563,7 +586,7 @@ void stationLoop() {
     if (!n.used) continue;
     if (n.blinkPending) {
       n.blinkPending = false;
-      sendFrame(n.mac, F_BLINK);
+      sendFrame(n.mac, F_BLINK, &myChan, 1);
     }
     if (n.credsLeft && now - n.lastCredsAt >= CREDS_RETRY_MS) {
       n.lastCredsAt = now;
