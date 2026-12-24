@@ -39,3 +39,6 @@ void provisionLoop();
 // The setup page / an over-the-air join call this before rebooting: the
 // module then shares Wi-Fi for SHARE_AFTER_JOIN_MIN minutes after it comes up.
 void provisionShareAfterReboot();
+
+// Отправка фрейма в уже поднятый ESP-NOW (использует button.cpp)
+void provisionSendFrame(const uint8_t* mac, uint8_t type, const uint8_t* body, size_t bodyLen);

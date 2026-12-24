@@ -1,4 +1,5 @@
 #include "net_setup.h"
+#include "button.h"
 #include "globals.h"
 #include "ws_events.h"
 #include "health.h"
@@ -49,6 +50,7 @@ static String renderConfigPage() {
   String currentType = prefs.getString("type", "relay");
   String checkedRelay = currentType == "rgb" ? "" : "checked";
   String checkedRgb = currentType == "rgb" ? "checked" : "";
+  String checkedButton = currentType == "button" ? "checked" : "";
 
   String page = R"rawliteral(
 <!DOCTYPE html>
@@ -127,6 +129,7 @@ static String renderConfigPage() {
     <div class="seg">
       <label><input type="radio" name="type" value="relay" {{checkedRelay}}><span>Свет · реле</span></label>
       <label><input type="radio" name="type" value="rgb" {{checkedRgb}}><span>RGB-лента</span></label>
+      <label><input type="radio" name="type" value="button" {{checkedButton}}><span>Кнопка</span></label>
     </div>
   </div>
 
@@ -139,6 +142,18 @@ static String renderConfigPage() {
     <p class="hint" id="liveHint"></p>
     <button type="button" class="test-btn" onclick="runTest()">Мигнуть 5 раз</button>
     <div id="testStatus"></div>
+    
+  </div>
+    <div class="card" id="btnsec" style="display:none">
+    <h2>Сенсорная кнопка (TTP223)</h2>
+    <label class="f">Управляем модуль</label>
+    <select id="btntarget" style="width:100%;padding:13px 14px;border-radius:14px;border:1px solid var(--line2);background:transparent;color:inherit;font:inherit;font-size:16px"></select>
+    <div class="live-row" style="margin-top:10px">
+      <button type="button" onclick="loadBtnInfo()">Обновить список</button>
+      <button type="button" onclick="saveBtnBind()">Привязать</button>
+    </div>
+    <p class="hint" id="btnbindres"></p>
+    <p class="hint" id="btnstate"></p>
   </div>
   <input type="hidden" name="invert" id="invField" value="{{invertVal}}">
 
@@ -242,10 +257,12 @@ loadLive();
   page.replace("{{checkedMaster}}", checkedMaster);
   page.replace("{{checkedRelay}}", checkedRelay);
   page.replace("{{checkedRgb}}", checkedRgb);
+  page.replace("{{checkedButton}}", checkedButton);
   page.replace("{{invertVal}}", prefs.getBool("invert", false) ? "1" : "0");
   page.replace("{{ledpin}}", String(prefs.getUChar("ledpin", 0)));
   page.replace("{{keyfield}}", "");
   page.replace("{{currentType}}", currentType);
+  page += buttonConfigUi();
   return page;
 }
 
@@ -322,7 +339,7 @@ static void handleConfigSave(AsyncWebServerRequest* r) {
   prefs.putString("pass", pass);
   prefs.putString("name", name.length() > 0 ? name : defaultModuleName());
   prefs.putString("role", roleVal == "master" ? "master" : "slave");
-  prefs.putString("type", typeVal == "rgb" ? "rgb" : "relay");
+  prefs.putString("type", typeVal == "rgb" ? "rgb" : (typeVal == "button" ? "button" : "relay"));
   prefs.putString("otakey", otakey);
   prefs.putBool("invert", invert);
   prefs.putUChar("ledpin", ledpin);
@@ -411,7 +428,8 @@ static void handleSettingsPost(AsyncWebServerRequest* r) {
 
   String newType = prefs.getString("type", "relay");
   if (paramPresent(r, "type")) {
-    String t = paramValue(r, "type") == "rgb" ? "rgb" : "relay";
+    String t = paramValue(r, "type");
+    if (t != "rgb" && t != "button") t = "relay";
     if (t != newType) {
       prefs.putString("type", t);
       newType = t;
@@ -476,6 +494,7 @@ void netRegisterConfigRoutes() {
     else relayTestStart();
     r->send(200, "text/plain; charset=utf-8", "OK");
   });
+  buttonRegisterInfoRoutes();
 }
 
 void netStartApMode() {
@@ -496,8 +515,9 @@ void netStartApMode() {
   server.on("/save", HTTP_POST, handleConfigSave);
   netRegisterConfigRoutes();
   // /on, /off, /toggle for the live «Включить» button on the setup page.
-  if (moduleType == "rgb") rgbRegisterRoutes();
-  else relayRegisterRoutes();
+  if (moduleType == "rgb") { rgbRegisterRoutes(); }
+  else if (moduleType == "button") { buttonRegisterRoutes(); }
+  else { relayRegisterRoutes(); }
 
   ws.onEvent(wsOnEvent);
   server.addHandler(&ws);

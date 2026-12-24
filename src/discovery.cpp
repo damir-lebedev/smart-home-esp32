@@ -31,6 +31,8 @@ static void announcePresence() {
   doc["name"] = deviceName;
   doc["type"] = moduleType;
   doc["ip"] = WiFi.localIP().toString();
+  doc["mac"] = WiFi.macAddress();
+  doc["ch"] = (int)WiFi.channel();
 
   String packet;
   serializeJson(doc, packet);
@@ -63,6 +65,8 @@ static void pollIncoming() {
           info.name = name;
           info.type = type;
           info.lastSeen = millis();
+          info.mac = doc["mac"] | "";
+          info.chan = doc["ch"] | 0;
           discoveredModules[ip] = info;
 
           if (peerRole == "master") {

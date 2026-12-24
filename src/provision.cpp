@@ -1,4 +1,5 @@
 #include "provision.h"
+#include "button.h"
 #include "globals.h"
 #include "relay.h"
 #include "rgb.h"
@@ -556,6 +557,8 @@ void stationLoop() {
         n->credsLeft = 0;
         PLOG("[share] %s saved the Wi-Fi\n", macToString(f.mac).c_str());
       }
+    } else if (type == F_BTN || type == F_BTNACK) {
+      buttonHandleFrame(type, f.mac, f.data + HDR, f.len - HDR);
     }
   }
 
@@ -1020,4 +1023,7 @@ void provisionRegisterRoutes() {
     n->blinkPending = true;
     r->send(200, "text/plain; charset=utf-8", "OK");
   });
+}
+void provisionSendFrame(const uint8_t* mac, uint8_t type, const uint8_t* body, size_t bodyLen) {
+  sendFrame(mac, (FrameType)type, body, bodyLen);
 }

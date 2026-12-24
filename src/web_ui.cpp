@@ -64,6 +64,8 @@ void webUiRegisterCommonRoutes() {
       state["brightness"] = rgbBrightness;
       state["color"] = rgbColorHex;
       state["speed"] = rgbSpeed;
+    } else if (moduleType == "button") {
+      state["power"] = prefs.getBool("btnlast", false);
     } else {
       state["power"] = relayState;
     }

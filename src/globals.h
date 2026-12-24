@@ -34,10 +34,12 @@ extern String deviceName;
 extern String role;          // "slave" or "master"
 extern String moduleType;    // "relay" or "rgb", persisted via /config
 
-struct ModuleInfo {
-  String name;
-  String type;
-  unsigned long lastSeen;
+struct ModuleInfo 
+{ 
+  String name; 
+  String type; 
+  unsigned long lastSeen; 
+  String mac; uint8_t chan; 
 };
 
 // IP -> info for every other module heard on the network. Every module
@@ -85,3 +87,4 @@ String macShortId();
 
 // Percent-encodes a URL for safe embedding as a query-string value.
 String urlEncode(const String& s);
+

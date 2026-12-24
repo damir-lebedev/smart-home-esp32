@@ -1,6 +1,7 @@
 #include "globals.h"
 #include "relay.h"
 #include "rgb.h"
+#include "button.h"
 #include "net_setup.h"
 #include "discovery.h"
 #include "ws_events.h"
@@ -18,17 +19,16 @@ void setup() {
 
   prefs.begin("smartmod", false);
   moduleType = prefs.getString("type", "relay");
+  // Проснулись от касания кнопки: отправить пакет и сразу обратно в deep sleep
+  if (buttonQuickSendIfWoken()) return;
+  
 
   // Load config and put the output hardware in a known, safe state (blanked
   // strip / de-energized relay) before anything else touches it — in
   // particular before WiFi comes up and remote commands become possible.
-  if (moduleType == "rgb") {
-    rgbInit();
-    rgbLoadConfig();
-  } else {
-    relayLoadConfig();  // must run first: relayForceOff() needs "invert" to know which level is actually off
-    relayForceOff();
-  }
+  if (moduleType == "rgb") { rgbInit(); rgbLoadConfig(); }
+  else if (moduleType == "button") { pinMode(BTN_PIN, INPUT); } // TTP223, а не реле
+  else { relayLoadConfig(); relayForceOff(); }
 
   String savedSsid = prefs.isKey("ssid") ? prefs.getString("ssid", "") : String("");
   String savedPass = prefs.isKey("pass") ? prefs.getString("pass", "") : String("");
@@ -41,6 +41,7 @@ void setup() {
     relayState = prefs.getBool("relay", false);
     relayApplyState();
   }
+  
 
   // No SSID saved yet (factory state) — become the setup AP and stop here;
   // setup() resumes fresh after the config form reboots the device with
@@ -78,11 +79,9 @@ void setup() {
   udp.begin(UDP_PORT);
 
   webUiRegisterCommonRoutes();
-  if (moduleType == "rgb") {
-    rgbRegisterRoutes();
-  } else {
-    relayRegisterRoutes();
-  }
+  if (moduleType == "rgb") { rgbRegisterRoutes(); }
+  else if (moduleType == "button") { buttonRegisterRoutes(); }
+  else { relayRegisterRoutes(); }
   netRegisterConfigRoutes();
   provisionRegisterRoutes();
 
@@ -105,15 +104,19 @@ void setup() {
 
   // Hands our Wi-Fi to factory-fresh modules nearby (ESP-NOW, provision.cpp).
   provisionBeginStation();
+  if (moduleType == "button") buttonInit();
+  
 }
 
 void loop() {
   healthFeedWatchdog();
   netTick();
   // Relay only animates during /test; otherwise it just reacts to /on, /off, /toggle.
-  if (moduleType == "rgb") rgbLoop();
+ if (moduleType == "rgb") rgbLoop();
+  else if (moduleType == "button") buttonLoop();
   else relayTestLoop();
   provisionLoop();
+  
 
   // Setup AP: no LAN to announce on, no OTA — the network side isn't set up.
   if (netIsApMode()) return;
