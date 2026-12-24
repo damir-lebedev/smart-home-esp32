@@ -19,13 +19,13 @@ namespace {
 const uint8_t MAGIC[4] = {'S', 'M', 'H', '1'};
 // Сверхбыстрые повторные пробуждения (старый API wake на IDF<5.3 будит и на
 // спаде;line ушла в LOW) гасятся здесь: одно и то же нажатие не тумблит дважды.
-const unsigned long PRESS_DEDUP_MS = 2500;
-
-uint8_t  targetMac[6];
-bool     haveTarget = false;
+uint8_t targetMac[6];
+bool haveTarget = false;
 volatile bool ackSeen = false;
-uint8_t  lastPressSender[6];
-unsigned long lastPressAt = 0;
+
+uint8_t lastPressSender[6] = {};
+uint16_t lastPressSeq = 0;
+bool haveLastPress = false;
 unsigned long awakeAt = 0;
 
 bool parseMac(const String& s, uint8_t out[6]) {
@@ -191,33 +191,85 @@ void buttonLoop() {
 
 // ---------------------------------------------------------------------------
 // Приёмная сторона (все настроенные модули): вызывается из stationLoop()
-bool buttonHandleFrame(uint8_t type, const uint8_t* sender, const uint8_t* body, size_t len) {
-  uint8_t myMac[6];
-  WiFi.macAddress(myMac);
-  if (type == F_BTN) {
-    if (len < 8) return true;
-    if (memcmp(body, myMac, 6) != 0) return true; // не нам — не наш пакет
-    uint16_t seq = body[6] | ((uint16_t)body[7] << 8);
-    unsigned long now = millis();
-    bool dup = memcmp(sender, lastPressSender, 6) == 0 && now - lastPressAt < PRESS_DEDUP_MS;
-    memcpy(lastPressSender, sender, 6);
-    lastPressAt = now;
-    bool state;
-    if (moduleType == "rgb") { state = !rgbPower; rgbSet(state); }
-    else                    { state = !relayState; relaySet(state); }
-    prefs.putBool("btnlast", state); // для плитки на дашборде
-    if (!dup) {
-        uint8_t ack[3] = { (uint8_t)(seq & 0xFF), (uint8_t)(seq >> 8), state ? (uint8_t)1 : (uint8_t)0 };
-      provisionSendFrame(sender, F_BTNACK, ack, 3);
+
+bool buttonHandleFrame(
+    uint8_t type,
+    const uint8_t* sender,
+    const uint8_t* body,
+    size_t len
+) {
+    uint8_t myMac[6];
+    WiFi.macAddress(myMac);
+
+    if (type == F_BTN) {
+        if (len < 8) {
+            return true;
+        }
+
+        // Проверяем, предназначена ли команда этому модулю.
+        if (memcmp(body, myMac, 6) != 0) {
+            return true;
+        }
+
+        uint16_t seq =
+            body[6] |
+            ((uint16_t)body[7] << 8);
+
+        // Две копии одного пакета имеют одинаковый seq.
+        bool duplicate =
+            haveLastPress &&
+            memcmp(sender, lastPressSender, 6) == 0 &&
+            seq == lastPressSeq;
+
+        bool state;
+
+        if (!duplicate) {
+            // Новое нажатие — переключаем выход.
+            if (moduleType == "rgb") {
+                state = !rgbPower;
+                rgbSet(state);
+            }
+            else {
+                state = !relayState;
+                relaySet(state);
+            }
+
+            memcpy(lastPressSender, sender, 6);
+            lastPressSeq = seq;
+            haveLastPress = true;
+        }
+        else {
+            // Повторная копия: состояние не меняем.
+            state = moduleType == "rgb"
+                ? rgbPower
+                : relayState;
+        }
+
+        prefs.putBool("btnlast", state);
+
+        // ACK отправляем всегда, включая повторный пакет.
+        uint8_t ack[3] = {
+            (uint8_t)(seq & 0xFF),
+            (uint8_t)(seq >> 8),
+            state ? (uint8_t)1 : (uint8_t)0
+        };
+
+        provisionSendFrame(sender, F_BTNACK, ack, 3);
+
+        return true;
     }
-    return true;
-  }
-  if (type == F_BTNACK) {
-    if (len >= 3) prefs.putBool("btnlast", body[2] != 0);
-    return true;
-  }
-  return false;
+
+    if (type == F_BTNACK) {
+        if (len >= 3) {
+            prefs.putBool("btnlast", body[2] != 0);
+        }
+
+        return true;
+    }
+
+    return false;
 }
+
 
 // ---------------------------------------------------------------------------
 void buttonRegisterRoutes() {
