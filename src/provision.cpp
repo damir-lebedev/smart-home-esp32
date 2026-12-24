@@ -31,11 +31,16 @@ namespace {
 // ── Wire format ──
 // Every frame: "SMH1" + type byte.
 //   HELLO  newcomer -> broadcast : + X25519 public key (32) + flags (bit0 = RGB)
-//   SEEN   station  -> newcomer  : (nothing) "I hear you, stay on this channel"
+//   SEEN   station  -> newcomer  : + station's channel (1) "I hear you, come to this channel"
 //   CREDS  station  -> newcomer  : + station public key (32) + nonce (12) + GCM tag (16)
 //                                  + ciphertext of [len,ssid][len,pass][len,otakey][len,name]
 //   ACK    newcomer -> station   : (nothing) "saved, rebooting"
-//   BLINK  station  -> newcomer  : (nothing) blink 5 times, so you see which one it is
+//   BLINK  station  -> newcomer  : + station's channel (1) blink 5 times, so you see which one it is
+// SEEN/BLINK from older firmware have no body: then the newcomer stays on
+// whatever channel it heard them on. That is not always the station's
+// channel: 2.4 GHz channels overlap, so a module nearby on channel 10 hears
+// a HELLO sent on 9 and answers it, and a newcomer that settled on 9 then
+// loses the long CREDS frames. The explicit channel fixes that.
 // Only CREDS carries anything secret, and it is authenticated (the 5 header
 // bytes are GCM additional data). SEEN/BLINK/ACK can be spoofed by anyone
 // with an ESP32 nearby; the worst they do is blink a module or pin it to one
@@ -234,6 +239,9 @@ unsigned long phaseAt = 0;
 unsigned long lastHelloAt = 0;
 unsigned long lockedUntil = 0;
 uint8_t lockedChan = 0;
+bool lockedExact = false;  // lockedChan came from the station itself, not guessed
+unsigned long lastBlinkAt = 0;
+const unsigned long BLINK_DEDUP_MS = 4000;
 
 bool credsSaved = false;
 uint8_t ackMac[6];
@@ -327,11 +335,27 @@ void newcomerLoop() {
   while (xQueueReceive(rxQueue, &f, 0) == pdTRUE) {
     uint8_t type = f.data[4];
     if (type == F_SEEN || type == F_BLINK) {
-      if (!lockedChan || lockedChan != curChan) PLOG("[share] station %s on channel %u\n", macToString(f.mac).c_str(), curChan);
-      lockedChan = curChan;
+      uint8_t ch = curChan;
+      bool exact = false;
+      if (f.len > HDR && f.data[HDR] >= 1 && f.data[HDR] <= 13) {
+        ch = f.data[HDR];
+        exact = true;
+      }
+      // A body-less SEEN (older firmware) only says "heard you here": don't
+      // let it pull us off a channel a station named outright.
+      bool keep = lockedExact && !exact && (long)(lockedUntil - now) > 0;
+      if (!keep) {
+        if (lockedChan != ch) PLOG("[share] station %s on channel %u%s\n", macToString(f.mac).c_str(), ch, exact ? "" : " (guessed)");
+        lockedChan = ch;
+        lockedExact = exact;
+        setChannel(ch);
+      }
       lockedUntil = now + LOCK_MS;
       sweeping = false;
-      if (type == F_BLINK) {
+      // Stations repeat BLINK for weak links: act on the first copy only.
+      if (type == F_BLINK && (lastBlinkAt == 0 || now - lastBlinkAt >= BLINK_DEDUP_MS)) {
+        lastBlinkAt = now;
+        PLOG("[share] blink from %s\n", macToString(f.mac).c_str());
         if (moduleType == "rgb") rgbTestStart();
         else relayTestStart();
       }
@@ -351,7 +375,10 @@ void newcomerLoop() {
   }
 
   bool locked = lockedChan && (long)(lockedUntil - now) > 0;
-  if (!locked) lockedChan = 0;
+  if (!locked) {
+    lockedChan = 0;
+    lockedExact = false;
+  }
 
   // Someone is on the setup AP with a phone: keep the radio still so the
   // page doesn't drop, just keep saying hello on this channel.
@@ -400,7 +427,8 @@ struct Newcomer {
   bool autoTried;      // auto-share already queued for this key (don't loop forever)
   uint8_t credsLeft;   // CREDS frames still to send
   unsigned long lastCredsAt;
-  bool blinkPending;
+  uint8_t blinkLeft;   // BLINK copies still to send
+  unsigned long lastBlinkAt;
   bool joined;
   unsigned long joinedAt;
   char name[NAME_FIELD_MAX + 1];
@@ -413,8 +441,13 @@ unsigned long shareUntil = 0;  // millis(); 0 = off
 
 const unsigned long NEWCOMER_GONE_MS = 20000;
 const unsigned long JOINED_KEEP_MS = 90000;
-const uint8_t CREDS_TRIES = 5;
+// A newcomer at the edge of the house's coverage may hear only one frame in
+// ten or twenty. Keep sending until it ACKs (credsLeft drops to 0), for about
+// 14 s; a newcomer that already saved the Wi-Fi just ACKs the extra copies.
+const uint8_t CREDS_TRIES = 40;
 const unsigned long CREDS_RETRY_MS = 350;
+const uint8_t BLINK_COPIES = 5;  // the newcomer acts on the first one it hears
+const unsigned long BLINK_RETRY_MS = 400;
 
 bool shareActive() {
   return shareUntil && (long)(shareUntil - millis()) > 0;
@@ -519,6 +552,7 @@ void sendCreds(Newcomer& n) {
 
 void stationLoop() {
   unsigned long now = millis();
+  uint8_t myChan = (uint8_t)WiFi.channel();  // the newcomer must be here to hear CREDS
   Guard g(pdMS_TO_TICKS(20));
   if (!g.ok) return;
 
@@ -548,7 +582,7 @@ void stationLoop() {
         n->credsLeft = CREDS_TRIES;
         n->lastCredsAt = 0;
       }
-      sendFrame(f.mac, F_SEEN);
+      sendFrame(f.mac, F_SEEN, &myChan, 1);
     } else if (type == F_ACK) {
       Newcomer* n = findNewcomer(f.mac);
       if (n && !n->joined) {
@@ -564,9 +598,10 @@ void stationLoop() {
 
   for (auto& n : newcomers) {
     if (!n.used) continue;
-    if (n.blinkPending) {
-      n.blinkPending = false;
-      sendFrame(n.mac, F_BLINK);
+    if (n.blinkLeft && now - n.lastBlinkAt >= BLINK_RETRY_MS) {
+      n.lastBlinkAt = now;
+      n.blinkLeft--;
+      sendFrame(n.mac, F_BLINK, &myChan, 1);
     }
     if (n.credsLeft && now - n.lastCredsAt >= CREDS_RETRY_MS) {
       n.lastCredsAt = now;
@@ -1020,7 +1055,8 @@ void provisionRegisterRoutes() {
       r->send(404, "text/plain; charset=utf-8", "Модуль больше не слышно");
       return;
     }
-    n->blinkPending = true;
+    n->blinkLeft = BLINK_COPIES;
+    n->lastBlinkAt = 0;
     r->send(200, "text/plain; charset=utf-8", "OK");
   });
 }
